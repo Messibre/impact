@@ -79,7 +79,7 @@ export async function startIssue(request: IssueRequest, photo: { path: string; h
   if (issue.status === "DRAFT") {
     const image = photo && !issue.imageHash ? await storeBlurredPhoto(photo.path) : null;
     const signed = await signOnce(issueId, image);
-    if (image && signed.imageHash !== image.hash) await discardPhoto(image.publicId);
+    if (image && signed.certificateImagePublicId !== image.publicId) await discardPhoto(image.publicId);
     issue = signed;
   }
   return continueIssue(issue.id);
@@ -109,7 +109,13 @@ async function signOnce(issueId: string, image: Awaited<ReturnType<typeof storeB
       { maxWait: 45_000, timeout: 45_000 }
     );
   } catch (err) {
-    // Nothing was signed and stored, so nothing can have been sent.
+    // Only the answer may have got lost, and then the signed transaction is
+    // saved. The lock makes us wait until the first try has really ended.
+    const issue = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${SIGNING_LOCK})`;
+      return tx.certificateIssue.findUniqueOrThrow({ where: { id: issueId } });
+    }, { maxWait: 45_000, timeout: 45_000 });
+    if (issue.status !== "DRAFT") return issue;
     if (image) await discardPhoto(image.publicId);
     throw err;
   }

@@ -5,7 +5,7 @@ import helmet from "helmet";
 import path from "path";
 import { env } from "./config/env";
 import { errorMiddleware } from "./middlewares/error.middleware";
-import { createLimits } from "./middlewares/rateLimit.middleware";
+import { createLimits, warnAboutProxy } from "./middlewares/rateLimit.middleware";
 import { adminRoutes } from "./routes/admin.routes";
 import { authRoutes } from "./routes/auth.routes";
 import { storyRoutes } from "./routes/story.routes";
@@ -16,6 +16,7 @@ const API_BASE = "/api/v1";
 export function createApp(): Express {
   const app = express();
   app.set("trust proxy", env.TRUST_PROXY_HOPS);
+  app.use(warnAboutProxy(env.TRUST_PROXY_HOPS));
   app.use(
     helmet({
       // The website and this API usually live on different addresses.

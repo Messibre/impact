@@ -182,3 +182,16 @@ describe("answers in general", () => {
     expect(lines).not.toContain(process.env.SEPOLIA_RPC_URL);
   });
 });
+
+it("warns once when a proxy is in front of the server but the setting says there is none", async () => {
+  const { warnAboutProxy } = await import("../src/middlewares/rateLimit.middleware");
+  const lines: string[] = [];
+  const check = warnAboutProxy(0, (line) => lines.push(line));
+  const visit = (headers: object) => check({ headers } as never, {} as never, () => undefined);
+  visit({});
+  expect(lines).toEqual([]);
+  visit({ "x-forwarded-for": "203.0.113.1" });
+  visit({ "x-forwarded-for": "203.0.113.1" });
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatch(/TRUST_PROXY_HOPS/);
+});

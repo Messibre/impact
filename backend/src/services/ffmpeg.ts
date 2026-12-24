@@ -111,13 +111,13 @@ async function checkVideo(path: string, seconds: number) {
 }
 
 /**
- * Reduces the photo to 24 pixels across before enlarging it again. The detail
+ * Reduces the photo to 16 pixels across before enlarging it again. The detail
  * is thrown away, not only hidden, so the blur cannot be reversed.
  */
 export function blurPhoto(path: string): Promise<Buffer> {
   return run("ffmpeg", [
     ...FFMPEG, ...input(path, PHOTO_FORMATS), "-map", "0:V:0", "-frames:v", "1", "-map_metadata", "-1",
-    "-vf", "scale=24:-2:flags=area,gblur=sigma=0.6,scale=960:-2:flags=bicubic,gblur=sigma=12,format=yuvj420p",
+    "-vf", "scale=16:-2:flags=area,gblur=sigma=0.6,scale=960:-2:flags=bicubic,gblur=sigma=12,format=yuvj420p",
     "-q:v", "4", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
   ]);
 }

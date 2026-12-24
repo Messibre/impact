@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ADMIN, app, chain, checkIssue, cloudinary, db, edges, form, issue, login, media, sendIssue, useApp } from "./helpers";
 
 useApp();
@@ -132,6 +132,9 @@ describe("issuing a certificate", () => {
 });
 
 describe("the workshop photo", () => {
+  const withPhoto = (body: Record<string, string>) =>
+    request(app).post("/api/v1/admin/certificates").set("Authorization", `Bearer ${ADMIN}`).field(body).attach("image", media.photo());
+
   it("is blurred before it leaves our server", async () => {
     const res = await request(app).post("/api/v1/admin/certificates").set("Authorization", `Bearer ${ADMIN}`).field(form()).attach("image", media.photo());
     expect(res.status).toBeLessThan(300);
@@ -139,6 +142,28 @@ describe("the workshop photo", () => {
     expect(sent.subarray(0, 2).toString("hex")).toBe("ffd8");
     expect(edges(media.photo())).toBeGreaterThan(1);
     expect(edges(media.file("sent.jpg", sent))).toBeLessThan(0.2);
+  });
+
+  it("stays when the certificate was saved but the database's answer got lost", async () => {
+    const prisma = await db();
+    const deleted = cloudinary.deleted.length;
+    const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (...args: unknown[]) => {
+      await real(...args);
+      throw new Error("connection lost");
+    }) as never);
+    const res = await withPhoto(form());
+    spy.mockRestore();
+    expect(res.status).toBe(201);
+    expect(res.body.data.certificateImageUrl).toBeTruthy();
+    expect(cloudinary.deleted.length).toBe(deleted);
+  });
+
+  it("is stored once when the form arrives several times at once", async () => {
+    const [sent, deleted] = [cloudinary.received.length, cloudinary.deleted.length];
+    const body = form();
+    await Promise.all([1, 2, 3].map(() => withPhoto(body)));
+    expect(cloudinary.received.length - sent - (cloudinary.deleted.length - deleted)).toBe(1);
   });
 
   it("is refused when it is not a photo", async () => {

@@ -1,4 +1,4 @@
-import { Request } from "express";
+import { Request, RequestHandler } from "express";
 import { ipKeyGenerator, Options, rateLimit } from "express-rate-limit";
 import { sendResponse } from "../utils/ApiResponse";
 import { normalizeCertificateId } from "../utils/certificateId";
@@ -40,6 +40,21 @@ export function createLimits() {
     visitor: limit(1, 120, "Too many requests. Please wait a minute."),
     // A player asks for one video in many small parts.
     video: limit(1, 300, "Too many requests. Please wait a minute."),
+  };
+}
+
+/** Behind a proxy with the setting 0, everybody seems to have one address. A stranger could then use up the tries of all. */
+export function warnAboutProxy(hops: number, warn: (line: string) => void = console.error): RequestHandler {
+  let warned = hops > 0;
+  return (req, _res, next) => {
+    if (!warned && req.headers["x-forwarded-for"]) {
+      warned = true;
+      warn(
+        "[settings] A proxy stands in front of this server, but TRUST_PROXY_HOPS is 0. All visitors now share one login limit, " +
+          "so a stranger can block every founder and the admin. Set it to the number of proxies. The admin page shows the address the server sees."
+      );
+    }
+    next();
   };
 }
 
