@@ -163,6 +163,25 @@ describe("deleting a story", () => {
     expect(await (await db()).mediaDeletion.count()).toBe(0);
   });
 
+  it("leaves no video behind when it is saved in the same moment as the deletion", async () => {
+    const f = await founder();
+    const before = filesOnDisk();
+    await upload(f);
+    await idle();
+    const prisma = await db();
+    const { id, generatedClipUrl } = await prisma.storyMedia.findUniqueOrThrow({ where: { certificateId: f.id } });
+    await prisma.storyMedia.update({ where: { id }, data: { generatedClipUrl: null } });
+    let deleted!: Promise<request.Response>;
+    // Saves the video like the generator does, and is not done yet when the deletion arrives.
+    await prisma.$transaction(async (tx) => {
+      await tx.storyMedia.update({ where: { id }, data: { generatedClipUrl } });
+      deleted = request(app).delete(`/api/v1/certificates/${f.id}/story`).set(f.auth).then((r) => r);
+      await new Promise((r) => setTimeout(r, 500));
+    });
+    expect((await deleted).status).toBe(200);
+    expect(filesOnDisk()).toEqual(before);
+  });
+
   it("tries again when a file cannot be deleted, and says so", async () => {
     const f = await founder();
     await upload(f);

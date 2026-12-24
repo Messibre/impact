@@ -188,6 +188,9 @@ export async function remakeVideo(certificateId: string) {
  */
 export async function deleteStory(certificateId: string): Promise<{ filesDeleted: boolean }> {
   const keys = await prisma.$transaction(async (tx) => {
+    // Locked before reading: a video that is being saved right now is then
+    // either already in the row, or its save finds no row and removes the file.
+    await tx.$queryRaw`SELECT id FROM proof_of_impact."StoryMedia" WHERE "certificateId" = ${certificateId} FOR UPDATE`;
     const story = await tx.storyMedia.findUnique({ where: { certificateId } });
     if (!story) throw new ApiError(404, "No story found");
     const files = [story.voiceUrl, story.clipUrl, story.generatedClipUrl].filter((u) => u !== null).map(keyFromUrl);
