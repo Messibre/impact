@@ -1,21 +1,23 @@
+import type { ComponentType } from "react";
 import { RouteObject } from "react-router-dom";
-import AdminIssuePage from "./pages/admin/AdminIssuePage";
 import CrashPage from "./pages/CrashPage";
-import FounderDashboardPage from "./pages/founder/FounderDashboardPage";
-import FounderLoginPage from "./pages/founder/FounderLoginPage";
-import HomePage from "./pages/home/HomePage";
 import NotFoundPage from "./pages/NotFoundPage";
-import StoryPage from "./pages/story/StoryPage";
+
+/** Every page is its own file, so a donor's phone loads only the story page. */
+const page = (load: () => Promise<{ default: ComponentType }>): Pick<RouteObject, "lazy"> => ({
+  lazy: async () => ({ Component: (await load()).default }),
+});
 
 export const routes: RouteObject[] = [
   {
     errorElement: <CrashPage />,
+    HydrateFallback: () => null,
     children: [
-      { path: "/", element: <HomePage /> },
-      { path: "/story/:certificateId", element: <StoryPage /> },
-      { path: "/upload/:certificateId", element: <FounderLoginPage /> },
-      { path: "/upload/:certificateId/dashboard", element: <FounderDashboardPage /> },
-      { path: "/admin/issue", element: <AdminIssuePage /> },
+      { path: "/", ...page(() => import("./pages/home/HomePage")) },
+      { path: "/story/:certificateId", ...page(() => import("./pages/story/StoryPage")) },
+      { path: "/upload/:certificateId", ...page(() => import("./pages/founder/FounderLoginPage")) },
+      { path: "/upload/:certificateId/dashboard", ...page(() => import("./pages/founder/FounderDashboardPage")) },
+      { path: "/admin/issue", ...page(() => import("./pages/admin/AdminIssuePage")) },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

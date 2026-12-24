@@ -10,20 +10,20 @@ interface FieldProps {
 /** Connects a label, a hint and an error with one form control. */
 export function Field({ label, hint, error, children }: FieldProps) {
   const id = useId();
-  const described = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined;
+  const described = [error && `${id}-error`, hint && `${id}-hint`].filter(Boolean).join(" ") || undefined;
   return (
     <div>
-      <label htmlFor={id} className="mb-1.5 block text-sm font-semibold text-foreground">
+      <label htmlFor={id} className="block font-semibold">
         {label}
       </label>
-      {cloneElement(children, { id, "aria-describedby": described, "aria-invalid": error ? true : undefined })}
       {hint && (
-        <p id={`${id}-hint`} className="mt-1.5 text-sm text-muted">
+        <p id={`${id}-hint`} className="text-base text-ink-soft">
           {hint}
         </p>
       )}
+      <div className="mt-1.5">{cloneElement(children, { id, "aria-describedby": described, "aria-invalid": error ? true : undefined })}</div>
       {error && (
-        <p id={`${id}-error`} role="alert" className="mt-1.5 text-sm font-medium text-destructive">
+        <p id={`${id}-error`} role="alert" className="mt-1.5 font-medium text-stop">
           {error}
         </p>
       )}

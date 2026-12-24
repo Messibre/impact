@@ -6,10 +6,27 @@ import "./index.css";
 import { createQueryClient } from "./lib/queryClient";
 import { routes } from "./routes";
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
+const router = createBrowserRouter(routes);
+const app = (
   <React.StrictMode>
     <QueryClientProvider client={createQueryClient()}>
-      <RouterProvider router={createBrowserRouter(routes)} />
+      <RouterProvider router={router} />
     </QueryClientProvider>
   </React.StrictMode>
 );
+const root = document.getElementById("root")!;
+
+if (root.firstElementChild) {
+  // The home page is already in the HTML. Take it over once its code is here, so nothing flickers.
+  const start = () => ReactDOM.hydrateRoot(root, app);
+  if (router.state.initialized) start();
+  else {
+    const stop = router.subscribe((state) => {
+      if (!state.initialized) return;
+      stop();
+      start();
+    });
+  }
+} else {
+  ReactDOM.createRoot(root).render(app);
+}

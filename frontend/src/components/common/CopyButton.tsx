@@ -6,7 +6,7 @@ interface CopyButtonProps {
   text: string;
   label: string;
   onCopied?: () => void;
-  variant?: "default" | "outline";
+  variant?: "primary" | "outline";
   className?: string;
 }
 
@@ -16,26 +16,26 @@ export function CopyButton({ text, label, onCopied, variant = "outline", classNa
   const { result, copy } = useCopy();
   return (
     <span className={`inline-flex flex-col gap-1 ${className}`}>
-      <Button type="button" variant={variant} onClick={async () => (await copy(text)) && onCopied?.()}>
-        {result === "copied" ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}
+      <Button variant={variant} onClick={async () => (await copy(text)) && onCopied?.()}>
+        {result === "copied" ? <Check size={18} aria-hidden /> : <Copy size={18} aria-hidden />}
         {result === "copied" ? "Copied" : label}
       </Button>
-      <span role="status" className={result === "failed" ? "text-sm text-destructive" : "sr-only"}>
+      <span role="status" className={result === "failed" ? "text-base font-medium text-stop" : "sr-only"}>
         {result === "copied" ? "Copied" : result === "failed" ? FAILED : ""}
       </span>
     </span>
   );
 }
 
-export function ShareButton({ url, label }: { url: string; label: string }) {
+export function ShareButton({ url, label, variant = "outline" }: { url: string; label: string; variant?: "primary" | "outline" | "stage" }) {
   const { result, share } = useCopy();
   return (
     <span className="inline-flex flex-col gap-1">
-      <Button type="button" variant="outline" onClick={() => share({ url })}>
-        {result === "copied" ? <Check size={16} aria-hidden /> : <Share2 size={16} aria-hidden />}
+      <Button variant={variant} onClick={() => share({ url })}>
+        {result === "copied" ? <Check size={18} aria-hidden /> : <Share2 size={18} aria-hidden />}
         {result === "copied" ? "Link copied" : label}
       </Button>
-      <span role="status" className={result === "failed" ? "text-sm text-destructive" : "sr-only"}>
+      <span role="status" className={result === "failed" ? `text-base font-medium ${variant === "stage" ? "text-stage-text" : "text-stop"}` : "sr-only"}>
         {result === "copied" ? "Link copied" : result === "failed" ? `Copying is blocked here. The link is ${url}` : ""}
       </span>
     </span>

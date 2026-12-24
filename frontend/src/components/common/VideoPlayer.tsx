@@ -1,19 +1,59 @@
-import { useState } from "react";
+import { Play } from "lucide-react";
+import { useRef, useState } from "react";
 
-/** Never starts by itself, so the visitor hears the voice when they press play. Keeps the shape of the video. */
-export function VideoPlayer({ src, label }: { src: string; label: string }) {
+/**
+ * Waits for the visitor, then plays with sound. Upright phone videos stay
+ * upright, and no part is cut off.
+ */
+export function VideoPlayer({ src, label, className = "" }: { src: string; label: string; className?: string }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [started, setStarted] = useState(false);
+  const video = useRef<HTMLVideoElement>(null);
   if (failedSrc === src) {
     return (
-      <p role="status" className="rounded-lg bg-primary-soft p-6 text-center text-sm">
-        This video could not be loaded.{" "}
-        <button type="button" className="min-h-11 font-semibold underline" onClick={() => setFailedSrc(null)}>
+      <div role="alert" className={`px-5 py-10 text-center ${className}`}>
+        <p>This video could not be loaded.</p>
+        <button type="button" className="link-row" onClick={() => setFailedSrc(null)}>
           Try again
         </button>
-      </p>
+      </div>
     );
   }
   return (
-    <video controls playsInline preload="metadata" src={src} aria-label={label} onError={() => setFailedSrc(src)} className="mx-auto max-h-[75vh] max-w-full rounded-lg bg-black" />
+    <div className={`relative flex min-h-60 items-center justify-center bg-ink-deep ${className}`}>
+      {/* "#t" asks iPhones to show the first picture instead of an empty box. */}
+      <video
+        ref={video}
+        playsInline
+        preload="metadata"
+        controls={started}
+        src={`${src}#t=0.1`}
+        aria-label={label}
+        onPlay={() => setStarted(true)}
+        onEnded={() => setStarted(false)}
+        onError={() => setFailedSrc(src)}
+        className="max-h-[70svh] w-auto max-w-full"
+      />
+      {!started && (
+        <button
+          type="button"
+          onClick={() => {
+            const v = video.current!;
+            v.muted = false;
+            v.currentTime = 0;
+            // The browser's own controls stay as the way out if it refuses to start.
+            void v.play()?.catch(() => setStarted(true));
+          }}
+          className="group absolute inset-0 flex items-end justify-center pb-6"
+        >
+          <span className="flex min-h-14 items-center gap-3 rounded-full bg-white py-2 pl-3 pr-6 text-lg font-semibold text-ink group-hover:bg-desk">
+            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-ink text-white">
+              <Play size={20} fill="currentColor" aria-hidden />
+            </span>
+            Play with sound
+          </span>
+        </button>
+      )}
+    </div>
   );
 }

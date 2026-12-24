@@ -33,6 +33,7 @@ export interface AdminCertificate {
 }
 
 export interface Overview {
+  issuerName: string | null;
   unfinished: IssueView[];
   certificates: AdminCertificate[];
   clientAddress: string;
@@ -84,7 +85,10 @@ export function useIssue(token: string, resume?: IssueView) {
   function accept(next: IssueView) {
     setFailure(null);
     // The password comes once. A later answer without it must not erase it.
-    setIssue((now) => ({ ...next, founderPassword: next.founderPassword ?? now?.founderPassword ?? null }));
+    // A slow "sent" that arrives after "issued" is old news.
+    setIssue((now) =>
+      now?.status === "issued" && next.status !== "issued" ? now : { ...next, founderPassword: next.founderPassword ?? now?.founderPassword ?? null }
+    );
     if (next.status === "issued") void queries.invalidateQueries({ queryKey: ["admin"] });
   }
 
@@ -122,7 +126,8 @@ export function useIssue(token: string, resume?: IssueView) {
     }
   }
 
-  const waiting = issue?.status === "sent" && !paused;
+  // A refused token is not tried again: that would only use up the allowed tries.
+  const waiting = issue?.status === "sent" && !paused && failure?.status !== 401;
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => {
@@ -130,7 +135,7 @@ export function useIssue(token: string, resume?: IssueView) {
       else void check();
     }, CHECK_EVERY_MS);
     return () => clearInterval(timer);
-  }, [waiting, checkSince]);
+  }, [waiting, checkSince, token]);
 
   return {
     issue,

@@ -221,6 +221,27 @@ describe("issuing", () => {
     expect(result.current.issue!.founderPassword).toBe("abcd-efgh-jkmn");
   });
 
+  it("a slow old answer does not take back 'issued', and a refused token is not tried again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const start = { issueId: "i1", status: "sent" } as Parameters<typeof useIssue>[1];
+    let late!: () => void;
+    let calls = 0;
+    fakeServer({
+      "POST /admin/issues/i1/check": () =>
+        calls++ === 0 ? new Promise((r) => (late = () => r({ data: { issueId: "i1", status: "sent" } }))) : { data: { issueId: "i1", status: "issued" } },
+    });
+    const { result } = renderHook(() => useIssue("t", start), { wrapper: wrapper() });
+    act(() => void result.current.checkAgain());
+    await act(() => result.current.checkAgain());
+    await act(async () => late());
+    expect(result.current.issue!.status).toBe("issued");
+
+    const server = fakeServer({ "POST /admin/issues/i1/check": { status: 401 } });
+    renderHook(() => useIssue("t", start), { wrapper: wrapper() });
+    for (let i = 0; i < 5; i++) await act(() => vi.advanceTimersByTimeAsync(4_000));
+    expect(server.calls).toHaveLength(1);
+  });
+
   it("sends the same id when the form is sent twice", async () => {
     const server = fakeServer({ "POST /admin/certificates": { status: 400, message: "Region is missing" } });
     const { result } = renderHook(() => useIssue("t"), { wrapper: wrapper() });

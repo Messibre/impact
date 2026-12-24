@@ -1,65 +1,53 @@
-@import "@fontsource-variable/inter";
-
+@import "@fontsource-variable/source-serif-4/wght.css";
+@import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  /* Grayish, calm 2026 palette — cool neutral gray canvas, deep slate ink,
-     emerald reserved only for on-chain verification. */
-  --background: 220 16% 96%;
-  --surface: 0 0% 100%;
-  --surface-muted: 220 16% 97%;
-  --foreground: 222 22% 16%;
-  --muted-foreground: 220 12% 38%;
-  --border: 220 14% 90%;
-
-  --primary: 222 30% 20%;
-  --primary-hover: 222 30% 28%;
-  --primary-foreground: 0 0% 100%;
-  --primary-soft: 220 16% 93%;
-
-  --destructive: 0 72% 51%;
-  --destructive-foreground: 0 0% 100%;
-
-  --radius: 0.75rem;
-
-  color-scheme: light;
-}
-
-html,
-body,
-#root {
-  min-height: 100%;
-}
-
-body {
-  background-color: hsl(var(--background));
-  color: hsl(var(--foreground));
-  font-family: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  background-image:
-    radial-gradient(1200px 600px at 15% -10%, hsl(222 30% 20% / 0.05), transparent 60%),
-    radial-gradient(900px 500px at 100% 0%, hsl(158 40% 40% / 0.05), transparent 55%);
-  background-attachment: fixed;
-}
-
-@layer utilities {
-  .animate-rise {
-    animation: rise 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-padding-top: 1rem;
+  }
+  body {
+    @apply bg-desk font-sans text-[1.0625rem] leading-relaxed text-ink antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply text-balance font-serif font-semibold;
+  }
+  p,
+  li,
+  dd {
+    overflow-wrap: break-word;
+  }
+  /* One focus ring for everything. On the dark stage it turns white. */
+  :focus-visible {
+    outline: 3px solid #2358c4;
+    outline-offset: 2px;
+  }
+  .stage :focus-visible {
+    outline-color: #ffffff;
+  }
+  [tabindex="-1"]:focus-visible {
+    outline: none;
   }
 }
 
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
+@layer components {
+  /* A link inside text. */
+  .link {
+    @apply font-medium underline decoration-1 underline-offset-4 hover:decoration-2;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+  /* A link that stands alone, large enough for a thumb. */
+  .link-row {
+    @apply link inline-flex min-h-11 items-center gap-2;
+  }
+  /* The founder's part: always this dark stage. The public record: always the white Certificate. */
+  .stage {
+    @apply bg-ink text-stage-text;
   }
 }
 
@@ -68,6 +56,17 @@ body {
   ::before,
   ::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes waiting {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
   }
 }
