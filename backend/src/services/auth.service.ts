@@ -1,98 +1,59 @@
 import bcrypt from "bcrypt";
-import crypto from "crypto";
+import { createHash } from "crypto";
 import { prisma } from "../utils/prisma";
 import { ApiError } from "../utils/ApiError";
 import { signFounderToken } from "../utils/jwt";
+import { generatePassword, tidyTypedPassword } from "./password";
 
 const SALT_ROUNDS = 10;
-const MAX_ATTEMPTS = 5;
-const WINDOW_MS = 15 * 60 * 1000;
 
-// In-memory rate limit store, keyed per certificateId (spec: "not globally").
-// Fine for a single-instance hackathon demo; swap for Redis if this ever
-// runs across multiple processes.
-const failedAttempts = new Map<string, { count: number; windowStart: number }>();
-
-function isRateLimited(certificateId: string): boolean {
-  const entry = failedAttempts.get(certificateId);
-  if (!entry) return false;
-  if (Date.now() - entry.windowStart > WINDOW_MS) {
-    failedAttempts.delete(certificateId);
-    return false;
-  }
-  return entry.count >= MAX_ATTEMPTS;
+export function passwordFingerprint(passwordHash: string): string {
+  return createHash("sha256").update(passwordHash).digest("hex").slice(0, 16);
 }
 
-function recordFailure(certificateId: string) {
-  const entry = failedAttempts.get(certificateId);
-  if (!entry || Date.now() - entry.windowStart > WINDOW_MS) {
-    failedAttempts.set(certificateId, { count: 1, windowStart: Date.now() });
-  } else {
-    entry.count += 1;
-  }
-}
-
-function clearFailures(certificateId: string) {
-  failedAttempts.delete(certificateId);
-}
-
-export async function authenticateFounder(
-  certificateId: string,
-  password: string
-): Promise<{ token: string; expiresIn: number }> {
-  if (isRateLimited(certificateId)) {
-    throw new ApiError(429, "Too many attempts, try again later");
-  }
-
+export async function authenticateFounder(certificateId: string, password: string) {
   const certificate = await prisma.certificate.findUnique({
     where: { id: certificateId },
     include: { founder: true },
   });
+  if (!certificate) throw new ApiError(404, "Certificate not found");
 
-  // Certificate issued on-chain but no Founder row yet, or certificate
-  // doesn't exist at all — both are 404, not a crash.
-  if (!certificate || !certificate.founder) {
-    throw new ApiError(404, "Certificate not found");
-  }
+  const { passwordHash } = certificate.founder;
+  const tidy = tidyTypedPassword(password);
+  const matches =
+    (await bcrypt.compare(password, passwordHash)) ||
+    (tidy !== null && tidy !== password && (await bcrypt.compare(tidy, passwordHash)));
+  if (!matches) throw new ApiError(401, "Wrong password");
 
-  const passwordMatches = await bcrypt.compare(password, certificate.founder.passwordHash);
+  return signFounderToken({ certificateId, pw: passwordFingerprint(passwordHash) });
+}
 
-  if (!passwordMatches) {
-    recordFailure(certificateId);
-    throw new ApiError(401, "Invalid credentials");
-  }
-
-  clearFailures(certificateId);
-  return signFounderToken({ certificateId });
+/** False once the certificate's password was replaced after this login. */
+export async function isCurrentLogin(certificateId: string, fingerprint: string): Promise<boolean> {
+  const certificate = await prisma.certificate.findUnique({
+    where: { id: certificateId },
+    select: { founder: { select: { passwordHash: true } } },
+  });
+  return certificate !== null && passwordFingerprint(certificate.founder.passwordHash) === fingerprint;
 }
 
 /**
- * Generates a random password for a newly issued certificate's founder.
- * The plaintext is returned exactly once — this is the only place in the
- * codebase this value exists outside its bcrypt hash. Never log it.
+ * The plain password exists only in this return value and in the one response
+ * that carries it to the admin. Never log or store it.
  */
-export async function createFounderCredentials(
-  founderId: string
-): Promise<{ plaintextPassword: string }> {
-  const founder = await prisma.founder.findUnique({ where: { id: founderId } });
-  if (!founder) {
-    throw new ApiError(404, "Founder not found");
-  }
+export async function createPassword(): Promise<{ password: string; passwordHash: string }> {
+  const password = generatePassword();
+  return { password, passwordHash: await bcrypt.hash(password, SALT_ROUNDS) };
+}
 
-  // ~8 alphanumeric chars: short enough to type on a phone in the field.
-  // Known simplification for hackathon scope, not a high-entropy secret.
-  const plaintextPassword = crypto
-    .randomBytes(6)
-    .toString("base64")
-    .replace(/[^a-zA-Z0-9]/g, "")
-    .slice(0, 8);
-
-  const passwordHash = await bcrypt.hash(plaintextPassword, SALT_ROUNDS);
-
-  await prisma.founder.update({
-    where: { id: founderId },
-    data: { passwordHash },
+/** Replaces the founder password. Logins made with the old one stop working at once. */
+export async function resetFounderPassword(certificateId: string): Promise<string> {
+  const certificate = await prisma.certificate.findUnique({
+    where: { id: certificateId },
+    select: { founderId: true },
   });
-
-  return { plaintextPassword };
+  if (!certificate) throw new ApiError(404, "Certificate not found");
+  const { password, passwordHash } = await createPassword();
+  await prisma.founder.update({ where: { id: certificate.founderId }, data: { passwordHash } });
+  return password;
 }
