@@ -31,6 +31,7 @@ export const settings = (rpc: string, images: string): NodeJS.ProcessEnv => ({
   CLOUDINARY_API_KEY: "key",
   CLOUDINARY_API_SECRET: "secret",
   STORAGE_LOCAL_DIR: mediaDir,
+  ISSUER_NAME: "Example Foundation",
   PUBLIC_APP_BASE_URL: "https://impact.example/",
   TRUST_PROXY_HOPS: "1",
 });
