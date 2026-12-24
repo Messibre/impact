@@ -1,70 +1,51 @@
-import { Request, Response } from "express";
-import { asyncHandler } from "../utils/asyncHandler";
-import { sendResponse } from "../utils/ApiResponse";
+import { createHash } from "crypto";
+import fs from "fs/promises";
+import { uploadedFiles } from "../middlewares/upload.middleware";
 import { issueCertificateSchema } from "../schemas/certificate.schema";
-import { attestOnChain } from "../services/chain.service";
-import { uploadCertificateImage } from "../services/image.service";
-import { createFounderCredentials } from "../services/auth.service";
-import { prisma } from "../utils/prisma";
+import { resetFounderPassword } from "../services/auth.service";
+import { detectFileType } from "../services/fileType";
+import { adminOverview, continueIssue, IssueView, startIssue, uploadUrl } from "../services/issue.service";
+import { ApiError } from "../utils/ApiError";
+import { sendResponse } from "../utils/ApiResponse";
+import { asyncHandler } from "../utils/asyncHandler";
 
-export const issueCertificate = asyncHandler(async (req: Request, res: Response) => {
-  const body = issueCertificateSchema.parse(req.body);
+const MESSAGES: Record<IssueView["status"], string> = {
+  draft: "Saved, nothing was sent",
+  sent: "Sent, waiting for the network to confirm",
+  issued: "Certificate issued",
+  failed: "Nothing was issued",
+};
 
-  // Optional blurred workshop image. If provided, blur + upload to Cloudinary
-  // and hash the blurred bytes BEFORE attesting, so the hash lands on-chain
-  // in the same attestation. If absent, both fields stay null — image is
-  // optional and never blocks issuance.
-  const imageFile = req.file;
-  let certificateImageUrl: string | null = null;
-  let imageHash: string | null = null;
-  if (imageFile) {
-    const uploaded = await uploadCertificateImage(imageFile.buffer);
-    certificateImageUrl = uploaded.url;
-    imageHash = uploaded.hash;
+const answer = (res: Parameters<typeof sendResponse>[0], issue: IssueView) =>
+  sendResponse(res, issue.status === "issued" ? 201 : issue.status === "failed" ? 200 : 202, MESSAGES[issue.status], issue);
+
+export const issueCertificate = asyncHandler(async (req, res) => {
+  const request = issueCertificateSchema.parse(req.body);
+  const image = uploadedFiles(req).image;
+  if (image) {
+    const type = await detectFileType(image.path);
+    if (type === "heic" || type?.kind !== "photo") throw new ApiError(400, "The photo must be a JPEG, PNG or WebP picture. Nothing was issued.");
   }
+  const photo = image && { path: image.path, hash: createHash("sha256").update(await fs.readFile(image.path)).digest("hex") };
+  answer(res, await startIssue(request, photo ?? null));
+});
 
-  // Certificate.mediaHash/txHash are populated only after attest()
-  // succeeds — don't create a Certificate row before the on-chain
-  // transaction confirms.
-  const { attestationUID, txHash } = await attestOnChain({
-    region: body.region,
-    milestoneDate: body.milestoneDate,
-    sdgIndicator: body.sdgIndicator,
-    coverageAmount: body.coverageAmount,
-    imageHash: imageHash ?? undefined,
-  });
+export const checkIssue = asyncHandler(async (req, res) => {
+  answer(res, await continueIssue(req.params.issueId));
+});
 
-  const founder = await prisma.founder.create({
-    data: {
-      workshopName: body.workshopName,
-      region: body.region,
-      passwordHash: "placeholder", // overwritten immediately below
-    },
-  });
+// Also how the admin page tests a token before it shows the form. clientAddress
+// lets the operator verify TRUST_PROXY_HOPS: it must be their own address.
+export const overview = asyncHandler(async (req, res) => {
+  sendResponse(res, 200, "Overview", { ...(await adminOverview()), clientAddress: req.ip });
+});
 
-  await prisma.certificate.create({
-    data: {
-      id: attestationUID, // = EAS attestation UID, not auto-generated
-      founderId: founder.id,
-      sdgIndicator: body.sdgIndicator,
-      milestoneDate: body.milestoneDate,
-      coverageAmount: body.coverageAmount,
-      txHash,
-      certificateImageUrl,
-      imageHash,
-    },
-  });
-
-  const { plaintextPassword } = await createFounderCredentials(founder.id);
-
-  const qrUrl = `${process.env.PUBLIC_APP_BASE_URL}/story/${attestationUID}`;
-
-  sendResponse(res, 201, "Certificate issued on-chain", {
-    certificateId: attestationUID,
-    txHash,
-    qrUrl,
-    founderPassword: plaintextPassword,
-    certificateImageUrl,
-    imageHash,
+export const newPassword = asyncHandler(async (req, res) => {
+  const { certificateId } = req.params;
+  const founderPassword = await resetFounderPassword(certificateId);
+  sendResponse(res, 200, "New password created. The old one no longer works.", {
+    certificateId,
+    uploadUrl: uploadUrl(certificateId),
+    founderPassword,
   });
 });

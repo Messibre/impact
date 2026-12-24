@@ -1,14 +1,17 @@
-import { Request, Response, NextFunction } from "express";
+import { createHash, timingSafeEqual } from "crypto";
+import { RequestHandler } from "express";
+import { env } from "../config/env";
 import { ApiError } from "../utils/ApiError";
+import { bearerToken } from "../utils/bearerToken";
 
-// Single hardcoded/env-based admin credential — no admin user table
-// for this hackathon scope, per spec section 4.
-export function adminAuthMiddleware(req: Request, _res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  const token = authHeader?.startsWith("Bearer ") ? authHeader.slice("Bearer ".length) : null;
+const digest = (value: string) => createHash("sha256").update(value).digest();
 
-  if (!token || token !== process.env.ADMIN_TOKEN) {
-    return next(new ApiError(401, "Not authorized"));
+// One shared admin token from the settings, no admin user table (spec section 4).
+export const adminAuthMiddleware: RequestHandler = (req, _res, next) => {
+  const token = bearerToken(req);
+  // Digests have equal length, and the comparison takes equally long for every wrong token.
+  if (!token || !timingSafeEqual(digest(token), digest(env.ADMIN_TOKEN))) {
+    return next(new ApiError(401, "This admin token is not correct"));
   }
   next();
-}
+};

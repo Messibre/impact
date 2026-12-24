@@ -1,90 +1,89 @@
-import { Request, Response } from "express";
-import { asyncHandler } from "../utils/asyncHandler";
-import { sendResponse } from "../utils/ApiResponse";
+import { Response } from "express";
+import { uploadedFiles } from "../middlewares/upload.middleware";
+import { consentUpdateSchema, storySchema } from "../schemas/story.schema";
+import { getProof } from "../services/proof.service";
+import { pathOf } from "../services/storage.service";
+import * as stories from "../services/story.service";
+import { publicClipKey, publicStory } from "../services/storyView.service";
 import { ApiError } from "../utils/ApiError";
-import { uploadStorySchema } from "../schemas/story.schema";
-import { createStoryMedia, purgeStoryMedia, listCertificatePeople } from "../services/story.service";
-import { assembleStoryView } from "../services/storyView.service";
-import { saveFile } from "../services/storage.service";
+import { sendResponse } from "../utils/ApiResponse";
+import { asyncHandler } from "../utils/asyncHandler";
 
-interface MulterFiles {
-  voice?: Express.Multer.File[];
-  clip?: Express.Multer.File[];
-}
-
-export const uploadStory = asyncHandler(async (req: Request, res: Response) => {
-  const { certificateId } = req.params;
-  const files = req.files as MulterFiles;
-
-  const voiceFile = files?.voice?.[0];
-  const clipFile = files?.clip?.[0];
-
-  if (!voiceFile || !clipFile) {
-    throw new ApiError(400, "Voice and clip are both required");
-  }
-
-  // people arrives as a JSON string in multipart form data.
-  let peopleRaw: unknown = [];
-  if (typeof req.body.people === "string") {
-    try {
-      peopleRaw = JSON.parse(req.body.people);
-    } catch {
-      throw new ApiError(400, "people must be valid JSON");
-    }
-  }
-
-  const parsed = uploadStorySchema.parse({
-    milestoneText: req.body.milestoneText,
-    people: peopleRaw,
-  });
-
-  const [voice, clip] = await Promise.all([
-    saveFile(voiceFile.buffer, voiceFile.originalname),
-    saveFile(clipFile.buffer, clipFile.originalname),
-  ]);
-
-  const storyMedia = await createStoryMedia(
-    certificateId,
-    voice.url,
-    clip.url,
-    parsed.milestoneText,
-    parsed.people
-  );
-
-  sendResponse(res, 201, "Story content saved, generation queued", {
-    storyMediaId: storyMedia.id,
-    certificateId,
-    status: "generating",
-  });
-});
-
-export const getPublicStory = asyncHandler(async (req: Request, res: Response) => {
-  const { certificateId } = req.params;
-  const view = await assembleStoryView(certificateId);
-
-  if (!view) {
-    throw new ApiError(404, "Certificate not found");
-  }
-
+export const getPublicStory = asyncHandler(async (req, res) => {
+  const view = await publicStory(req.params.certificateId);
+  if (!view) throw new ApiError(404, "Certificate not found");
   sendResponse(res, 200, "Story retrieved", view);
 });
 
-// Founder-scoped roster. Unlike getPublicStory, this returns every Person
-// regardless of consentPublic, so the dashboard can toggle private people
-// back to public. Guarded by founderAuthMiddleware (scoped to :certificateId).
-export const getCertificatePeople = asyncHandler(async (req: Request, res: Response) => {
-  const { certificateId } = req.params;
-  const people = await listCertificatePeople(certificateId);
-
-  sendResponse(res, 200, "People retrieved", { people });
+export const getStoryProof = asyncHandler(async (req, res) => {
+  if (!(await publicStory(req.params.certificateId))) throw new ApiError(404, "Certificate not found");
+  sendResponse(res, 200, "Proof checked", await getProof(req.params.certificateId));
 });
 
-export const deleteStory = asyncHandler(async (req: Request, res: Response) => {
-  const { certificateId } = req.params;
-  await purgeStoryMedia(certificateId);
+/** Streams a video with seeking (byte ranges). Nothing in between may keep a copy. */
+function sendVideo(res: Response, key: string) {
+  res.sendFile(
+    pathOf(key),
+    {
+      cacheControl: false,
+      etag: false,
+      lastModified: false,
+      headers: { "Cache-Control": "private, no-store", "Content-Type": "video/mp4", "Content-Disposition": "inline" },
+    },
+    (err) => {
+      if (err && !res.headersSent) sendResponse(res, 404, "This video is not available", null);
+    }
+  );
+}
 
-  sendResponse(res, 200, "Story content deleted, certificate unaffected", {
-    certificateId,
-    onChainRecordUntouched: true,
+// Consent is read again for every single request, also for every seek.
+export const getPublicClip = asyncHandler(async (req, res) => {
+  const key = await publicClipKey(req.params.certificateId);
+  if (!key) throw new ApiError(404, "This video is not available");
+  sendVideo(res, key);
+});
+
+export const getFounderClip = asyncHandler(async (req, res) => {
+  const story = await stories.findStory(req.params.certificateId);
+  const video = story && (await stories.videoState(story));
+  if (video?.state !== "ready") throw new ApiError(404, "There is no video yet");
+  sendVideo(res, video.key);
+});
+
+export const uploadStory = asyncHandler(async (req, res) => {
+  const { certificateId } = req.params;
+  const { voice, clip } = uploadedFiles(req);
+  if (!voice || !clip) throw new ApiError(400, "Voice and clip are both required");
+  let people: unknown;
+  try {
+    people = JSON.parse(req.body.people);
+  } catch {
+    throw new ApiError(400, "Please say who is in the story");
+  }
+  const story = storySchema.parse({
+    milestoneText: req.body.milestoneText,
+    people,
+    nobodyRecognisable: req.body.nobodyRecognisable === "true",
   });
+  await stories.createStory(certificateId, voice.path, clip.path, story);
+  sendResponse(res, 201, "Story saved, the video is being made", { certificateId, status: "generating" });
+});
+
+export const getFounderStory = asyncHandler(async (req, res) => {
+  sendResponse(res, 200, "Story retrieved", await stories.founderView(req.params.certificateId));
+});
+
+export const updateConsent = asyncHandler(async (req, res) => {
+  const { people } = consentUpdateSchema.parse(req.body);
+  sendResponse(res, 200, "Consent updated", { updated: await stories.setPersonConsent(req.params.certificateId, people) });
+});
+
+export const remakeVideo = asyncHandler(async (req, res) => {
+  await stories.remakeVideo(req.params.certificateId);
+  sendResponse(res, 202, "The video is being made", null);
+});
+
+export const deleteStory = asyncHandler(async (req, res) => {
+  const { filesDeleted } = await stories.deleteStory(req.params.certificateId);
+  sendResponse(res, 200, "Story deleted, the certificate is unchanged", { filesDeleted });
 });
