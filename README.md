@@ -6,6 +6,14 @@ An organisation records a milestone, such as a finished workshop, as a certifica
 
 The record is kept on **Sepolia, a test network of Ethereum**. Test money has no value, and nobody guarantees how long the network runs.
 
+| | |
+| --- | --- |
+| ![Start page with an invented example](docs/screenshots/home.png) | ![Public page of a certificate with a hidden video](docs/screenshots/story.png) |
+| ![The admin checks everything before issuing](docs/screenshots/admin-check.png) | ![Hand-over with an invented password](docs/screenshots/admin-handoff.png) |
+| ![The founder records a voice message](docs/screenshots/founder-voice.png) | ![The founder chooses who is public](docs/screenshots/founder-consent.png) |
+
+All names, certificates, passwords and codes in these pictures are invented.
+
 ## What the certificate proves, and what it does not
 
 | It proves | It does not prove |
@@ -100,6 +108,8 @@ The backend tests need a local PostgreSQL. They create their own databases and r
 
 `backend/.env.example` and `frontend/.env.example` explain every setting. The server checks its settings at start and names what is missing.
 
+The address of the website for search engines and link previews is `VITE_SITE_URL` in `frontend/.env.production`. If you move the website, change it there.
+
 `npm run eas:register-schema` registers the record format once and prints `EAS_SCHEMA_UID`. Do not change the format afterwards. Existing certificates depend on it.
 
 ## API
@@ -121,13 +131,21 @@ All paths start with `/api/v1`. Every answer has the form `{ statusCode, success
 | Admin | `POST /admin/issues/:issueId/check` | Ask how far an issue is |
 | Admin | `POST /admin/certificates/:id/password` | New founder password. Ends old logins |
 
+## Search engines and link previews
+
+The build writes three pages. `index.html` is the start page with its full text. `app.html` is an empty page for `/story`, `/upload` and `/admin`. It says "noindex" and has one general preview, the same for every link, so no name, face or story reaches a search engine or a chat preview. `404.html` answers unknown addresses. `frontend/src/prerender.tsx` decides what stands in them.
+
+The preview picture and the icons are made with `node scripts/pictures.mjs` in `frontend`. That script needs Playwright, which is not installed with the project.
+
 ## Deployment
 
 The backend runs on Render, the frontend on Vercel. Release both together, backend first.
 
 **Backend** (root directory `backend`): build `npm ci && npm run build`, start `npm start`. ffmpeg must be installed. `STORAGE_LOCAL_DIR` must be on a persistent disk, or stories are lost with every deploy.
 
-**Frontend** (root directory `frontend`): build `npm run build`, output `dist`.
+**Frontend** (root directory `frontend`): build `npm run build`, output `dist`. `vercel.json` holds the addresses and headers.
+
+One address for both also works: build the frontend, then start the backend. It serves `frontend/dist` with the same rules.
 
 ### Database
 
