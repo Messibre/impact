@@ -77,6 +77,7 @@ export function RecorderField({ kind, file, onFile, onBusy }: RecorderFieldProps
   const result = useRef<HTMLDivElement>(null);
   const stop = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const refusal = useRef<HTMLDivElement>(null);
   const delivered = useRef(false);
 
   const use = (next: File) => {
@@ -106,6 +107,10 @@ export function RecorderField({ kind, file, onFile, onBusy }: RecorderFieldProps
     // The camera picture and the stop button must both be on the screen.
     if (kind === "video") panel.current?.scrollIntoView({ block: "start" });
   }, [recording]);
+  // The stop button is gone. Without this the focus would be lost.
+  useEffect(() => {
+    if (problem && !busy) refusal.current?.focus();
+  }, [problem, busy]);
   useEffect(() => {
     if (delivered.current && url) result.current?.focus();
     delivered.current = false;
@@ -151,10 +156,12 @@ export function RecorderField({ kind, file, onFile, onBusy }: RecorderFieldProps
         ) : (
           <>
             {problem && (
-              <Notice kind="stop" className="w-full">
-                {problem}
-                {file && " Your earlier one is still here."}
-              </Notice>
+              <div ref={refusal} tabIndex={-1} className="w-full">
+                <Notice kind="stop">
+                  {problem}
+                  {file && " Your earlier one is still here."}
+                </Notice>
+              </div>
             )}
             {file && url ? (
               <>

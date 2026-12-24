@@ -73,6 +73,16 @@ export async function loadDraft(certificateId: string): Promise<Draft | null> {
   }
 }
 
+/** At start: forgets every story that nobody finished in seven days, also of other certificates. */
+export async function forgetOldDrafts(): Promise<void> {
+  try {
+    const [ids, drafts] = [await use("readonly", (s) => s.getAllKeys()), await use<Stored[]>("readonly", (s) => s.getAll())];
+    for (const [i, id] of ids.entries()) if (Date.now() - drafts[i].savedAt > KEEP_MS) await deleteDraft(String(id));
+  } catch {
+    // This browser keeps nothing, so there is nothing to forget.
+  }
+}
+
 export async function deleteDraft(certificateId: string): Promise<void> {
   await use("readwrite", (s) => s.delete(certificateId)).catch(() => undefined);
 }

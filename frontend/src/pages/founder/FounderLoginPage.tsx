@@ -30,7 +30,7 @@ function Login({ id }: { id: string }) {
             <p className="mt-1">Ask the organisation that sent you this link. They can make a new password for you.</p>
             <p className="mt-3 text-base text-ink-soft">
               This login is for one certificate. Its number ends in {id.slice(-6)}.{" "}
-              <Link to={`/story/${id}`} className="link">
+              <Link to={`/story/${id}`} className="link inline-block py-1">
                 See its public page
               </Link>
             </p>

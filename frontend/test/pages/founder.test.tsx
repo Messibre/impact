@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DraftPerson, emptyDraft, saveDraft } from "../../src/lib/draft";
+import { DraftPerson, emptyDraft, loadDraft, saveDraft } from "../../src/lib/draft";
 import { startSession } from "../../src/lib/session";
 import { fakeServer, founder, ID, photo, sound } from "../fakeServer";
 import { openPage } from "../render";
@@ -250,6 +250,20 @@ describe("telling a story", () => {
     expect(await screen.findByLabelText("Password")).toBeInTheDocument();
   });
 
+  it.each([
+    ["Keep it and log out", "Half a story"],
+    ["Delete it and log out", undefined],
+  ])("asks at log out what happens to unfinished work: %s", async (answer, left) => {
+    await saveDraft(ID, { ...emptyDraft, sentence: "Half a story" });
+    fakeServer(noStory);
+    const { router } = openDashboard();
+    await screen.findByText(/unfinished story is still here/i);
+    await user.click(screen.getByRole("button", { name: "Log out" }));
+    await user.click(await screen.findByRole("button", { name: answer }));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/upload/${ID}`));
+    await waitFor(async () => expect((await loadDraft(ID))?.sentence).toBe(left));
+  });
+
   it("warns when this browser cannot keep the work, and asks before he logs out", async () => {
     vi.stubGlobal("indexedDB", { open: () => { throw new Error("blocked"); }, deleteDatabase: () => undefined });
     fakeServer(noStory);
@@ -297,6 +311,30 @@ describe("managing a story", () => {
     await user.click(await screen.findByRole("button", { name: "Yes, make public" }));
     expect(await screen.findByText(/person two is public now/i)).toBeInTheDocument();
     expect(server.calls.find((c) => c.method === "PATCH")!.body).toEqual({ people: [{ id: "p2", consentPublic: true }] });
+  });
+
+  it("says at once that the video is hidden, also when the page cannot be read again", async () => {
+    let reads = 0;
+    const people = [one, { ...two, role: "Friend of Person", publicRole: "Friend of Person" }];
+    fakeServer({
+      [`GET ${STORY}`]: () => (++reads === 1 ? { data: founder({ ...failedVideo, video: { state: "making", reason: null }, people }) } : "no-connection"),
+      [`PATCH /certificates/${ID}/consent`]: {},
+    });
+    openDashboard();
+    await screen.findByRole("group", { name: /person one/i });
+    await user.click(radio(/person one/i, /private/i));
+    expect(await screen.findByText(/person one is private now/i)).toHaveTextContent(/your video is hidden/i);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/hidden/i);
+    expect(screen.queryByText(/everybody can watch it/i)).not.toBeInTheDocument();
+  });
+
+  it("a long press of Enter opens the question and does not answer it", async () => {
+    const server = fakeServer({ [`GET ${STORY}`]: { data: founder(failedVideo) } });
+    openDashboard();
+    (await screen.findByRole("button", { name: "Delete my story" })).focus();
+    await user.keyboard("{Enter>8/}");
+    expect(screen.getByRole("heading", { name: "Delete this story?" })).toHaveFocus();
+    expect(server.count(`DELETE ${STORY}`)).toBe(0);
   });
 
   it("finds out that a change was saved although the answer got lost", async () => {

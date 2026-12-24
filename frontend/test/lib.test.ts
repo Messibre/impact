@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isCertificateId, readCertificateInput } from "../src/lib/certificateId";
 import { recordUrl } from "../src/lib/explorer";
-import { deleteDraft, Draft, emptyDraft, loadDraft, saveDraft } from "../src/lib/draft";
+import { deleteDraft, Draft, emptyDraft, forgetOldDrafts, loadDraft, saveDraft } from "../src/lib/draft";
 import { formatDay } from "../src/lib/format";
 import { clipProblem, draftProblems, MAX_FILE_BYTES, privateNamesIn, voiceProblem } from "../src/lib/storyRules";
 import { ID, photo, sound } from "./fakeServer";
@@ -61,6 +62,14 @@ describe("what still stops a story from being sent", () => {
     const d = { ...ready, sentence: "Selam opened her shop.", people: [person("Selam Example", false)] };
     expect(draftProblems(d).sentence).toContain("Selam Example");
   });
+  it("a role that names a private person", () => {
+    const people = [{ ...person("Lina", false) }, { ...person("Dawit", true), role: "Teacher of Lina" }];
+    expect(draftProblems({ ...ready, people }).people).toMatch(/role names Lina/);
+  });
+  it("uses the same rules for names as the server", () => {
+    const rules = (file: string) => readFileSync(file, "utf8").split("*/\n").slice(1).join("*/\n");
+    expect(rules("src/lib/names.ts")).toBe(rules("../backend/src/services/names.ts"));
+  });
   it("finds names in other scripts, and not inside other words", () => {
     expect(privateNamesIn("ሰላም ሱቅ ከፈተች", [{ name: "ሰላም", consentPublic: false }])).toHaveLength(1);
     expect(privateNamesIn("We had a banner", [{ name: "Ann", consentPublic: false }])).toHaveLength(0);
@@ -83,6 +92,16 @@ describe("the unfinished story on the phone", () => {
     await saveDraft(ID, draft);
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 8 * 86_400_000);
     expect(await loadDraft(ID)).toBeNull();
+  });
+  it("old ones of every certificate are forgotten at start, new ones stay", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-01") });
+    await saveDraft("old", { ...emptyDraft, sentence: "old" });
+    vi.setSystemTime(new Date("2026-01-09"));
+    await saveDraft("new", { ...emptyDraft, sentence: "new" });
+    await forgetOldDrafts();
+    vi.setSystemTime(new Date("2026-01-01"));
+    expect(await loadDraft("old")).toBeNull();
+    expect((await loadDraft("new"))?.sentence).toBe("new");
   });
   it("says so when this browser cannot keep it", async () => {
     vi.spyOn(indexedDB, "open").mockImplementation(() => {

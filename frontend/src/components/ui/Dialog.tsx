@@ -11,12 +11,18 @@ interface DialogProps {
 /** The browser's own modal dialog: focus moves in, stays in, and returns. Escape closes it. */
 export function Dialog({ open, onClose, title, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const openNow = useRef(open);
   openNow.current = open;
   useEffect(() => {
     const dialog = ref.current!;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      // The browser would choose the first button. Then a long press of Enter
+      // opens a dialog and answers it. A field to type in may have the focus.
+      if (!dialog.querySelector("input")) heading.current!.focus();
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
   return (
@@ -30,7 +36,7 @@ export function Dialog({ open, onClose, title, children }: DialogProps) {
     >
       {open && (
         <div className="p-6">
-          <h2 id={titleId} className="mb-3 pr-10 text-heading">
+          <h2 ref={heading} tabIndex={-1} id={titleId} className="mb-3 pr-10 text-heading">
             {title}
           </h2>
           {children}

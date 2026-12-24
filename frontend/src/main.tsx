@@ -4,8 +4,10 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, RouterProvider } from "react-router-dom";
 import "./index.css";
 import { createQueryClient } from "./lib/queryClient";
+import { forgetOldDrafts } from "./lib/draft";
 import { routes } from "./routes";
 
+void forgetOldDrafts();
 const router = createBrowserRouter(routes);
 const app = (
   <React.StrictMode>

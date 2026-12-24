@@ -51,7 +51,7 @@ export function StepFrame({ title, guide, children }: { title: string; guide?: R
         </h1>
         {guide && <div className="mt-3 space-y-4">{guide}</div>}
       </div>
-      <div className="min-w-0 [&_:is(a,button,input,textarea,label)]:scroll-mb-40">{children}</div>
+      <div className="min-w-0 [&_:is(a,audio,button,input,label,textarea,video)]:scroll-mb-40">{children}</div>
     </div>
   );
 }
