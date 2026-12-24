@@ -20,7 +20,7 @@ All names, certificates, passwords and codes in these pictures are invented.
 | --- | --- |
 | Which wallet wrote the record, and when | That the milestone really happened |
 | That region, date, goal and coverage were not changed afterwards | That the video or the sentence is true |
-| That the blurred workshop photo is the one that was recorded | Who is standing behind the wallet |
+| That the fingerprint of the workshop photo in our notes is the recorded one | Who is standing behind the wallet, or that nobody swapped the picture itself |
 | Whether the issuer has revoked it | |
 
 The voice, the clip, the sentence and the names are **not** in the public record, and neither is a fingerprint of them. The certificate exists before the story does, so its `mediaHash` field is empty.
@@ -30,7 +30,7 @@ The voice, the clip, the sentence and the names are **not** in the public record
 1. **Issue.** The admin enters region, goal, date and, if wanted, coverage and a workshop photo. The server blurs the photo before it stores it. The original is not kept. The server writes the record and waits for two confirmations.
 2. **Hand over.** The admin gets a link and a password for the founder, and a QR code for donors. The password is shown once and stays valid until the admin makes a new one.
 3. **Tell the story.** The founder adds a voice message (3 to 30 seconds), a clip or a photo, one sentence, and the people who can be seen or heard. The founder asks each person and chooses public or private for them. There is no default.
-4. **Check.** Visitors see the story and a live check of the public record.
+4. **Check.** Visitors see the story and a check of the public record that is at most 30 seconds old.
 5. **Change.** The founder can change a choice or delete the story at any time.
 
 ### States of a certificate
@@ -47,13 +47,14 @@ Visitors see the values from the public record. If the server's own notes differ
 
 ## Privacy rules
 
-- If one person is private, nobody but the logged-in founder can watch the video. The server checks this on every request for the video.
-- A private person's name is never sent to visitors. The sentence is hidden too when it names a private person, or when everybody is private.
+- If one person is private, the video can be watched only with the founder's login. The server checks this on every request for the video.
+- A private person's name is never sent to visitors. The sentence is hidden too when it names a private person, or when everybody is private. A role that names a private person is left out.
+- The search for names is a help, not a guarantee. It knows endings, accents and hidden characters, but no nicknames and no other spellings. It does not look into the names of other people, such as "Mother of Lina". The founder must read the check page.
 - The original voice and clip are never public. They have no address.
-- Faces in the video are **not** blurred. Only the workshop photo is.
+- Faces in the video are **not** blurred. Only the workshop photo is, so strongly that faces are hard to recognise. If one face fills the photo, somebody who knows the person could still guess.
 - Deleting a story deletes its files. If a file cannot be deleted, the server keeps trying.
 - A video somebody already saved or recorded cannot be taken back.
-- The API never tells visitors whether a video is hidden or failed.
+- The API gives visitors the same answer for a hidden and a failed video. If the sentence is missing too, a visitor can guess that somebody is private.
 
 ## Design of the code
 
@@ -119,7 +120,7 @@ All paths start with `/api/v1`. Every answer has the form `{ statusCode, success
 | Who | Request | What |
 | --- | --- | --- |
 | Everyone | `GET /story/:id` | Certificate and the public part of the story |
-| Everyone | `GET /story/:id/proof` | Live check of the public record |
+| Everyone | `GET /story/:id/proof` | Check of the public record, at most 30 seconds old |
 | Everyone | `GET /story/:id/clip` | The video, only while everybody in it is public |
 | Founder | `POST /auth/founder-login` | Certificate ID and password for a login of one hour |
 | Founder | `GET POST DELETE /certificates/:id/story` | Read, add, delete the story |
@@ -142,6 +143,8 @@ The preview picture and the icons are made with `node scripts/pictures.mjs` in `
 The backend runs on Render, the frontend on Vercel. Release both together, backend first.
 
 **Backend** (root directory `backend`): build `npm ci && npm run build`, start `npm start`. ffmpeg must be installed. `STORAGE_LOCAL_DIR` must be on a persistent disk, or stories are lost with every deploy.
+
+Set `TRUST_PROXY_HOPS` to the number of proxies in front of the server. With 0 behind a proxy, all visitors share one login limit, and a stranger can block every founder and the admin. After the release open `/admin/issue`. Under the list stands the address the server sees. It must be your own internet address. If not, raise or lower the number.
 
 **Frontend** (root directory `frontend`): build `npm run build`, output `dist`. `vercel.json` holds the addresses and headers.
 

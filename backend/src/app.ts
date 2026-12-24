@@ -77,6 +77,7 @@ function serveWebsite(app: Express) {
   app.get(["/story/*", "/upload/*", "/admin/*", "/app.html"], (_req, res) => {
     res.set("X-Robots-Tag", "noindex").sendFile(path.join(dist, "app.html"));
   });
+  app.get("/404.html", (_req, res, next) => (res.set("X-Robots-Tag", "noindex"), next()));
   // The names of these files change with their content.
   app.use("/assets", express.static(path.join(dist, "assets"), { immutable: true, maxAge: "1y", index: false, redirect: false }));
   app.use(express.static(dist, { redirect: false }));
