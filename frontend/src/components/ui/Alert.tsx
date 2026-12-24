@@ -15,6 +15,7 @@ interface AlertProps extends HTMLAttributes<HTMLDivElement> {
 export function Alert({ variant = "default", className = "", ...props }: AlertProps) {
   return (
     <div
+      role={variant === "destructive" ? "alert" : "status"}
       className={`flex items-start gap-2.5 rounded-lg border px-3.5 py-3 text-sm font-medium ${variantClasses[variant]} ${className}`}
       {...props}
     />

@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiEnvelope } from "../lib/axios";
+import { api, Envelope } from "../lib/api";
+import { usePolling } from "./usePolling";
 
-export interface StoryViewDTO {
+export interface StoryView {
   certificate: {
     id: string;
     region: string;
@@ -10,28 +11,52 @@ export interface StoryViewDTO {
     coverageAmount: number | null;
     txHash: string;
     chainNetwork: string;
-    // Blurred workshop photo (Cloudinary). Public/anonymized by definition,
-    // so it needs no consent check. Null when no image was issued.
     certificateImageUrl: string | null;
+    issuerName: string | null;
   };
   story: {
     generatedClipUrl: string | null;
-    generatedPageContent: string | null;
+    /** Empty when there is none, or when it is not public. */
     milestoneText: string;
-    visiblePeople: { id: string; name: string; role: string | null }[];
+    visiblePeople: { name: string; role: string | null }[];
   };
-  storyStatus: "generating" | "ready" | "not_started";
+  /** no_video: hidden or failed. The server does not say which, on purpose. */
+  storyStatus: "not_started" | "generating" | "ready" | "no_video";
 }
 
-// Polls every few seconds while the story is still generating.
+/** The public story, from our own server. Reads again every minute, so a withdrawn consent also reaches open pages. */
 export function useStory(certificateId: string) {
-  return useQuery({
+  const polling = usePolling();
+  const query = useQuery({
     queryKey: ["story", certificateId],
-    queryFn: async () => {
-      const res = await api.get<ApiEnvelope<StoryViewDTO>>(`/story/${certificateId}`);
-      return res.data.data;
-    },
-    refetchInterval: (query) => (query.state.data?.storyStatus === "generating" ? 4000 : false),
-    enabled: Boolean(certificateId),
+    queryFn: async () => (await api.get<Envelope<StoryView>>(`/story/${certificateId}`)).data.data,
+    refetchInterval: (q) => polling.interval(q.state.data?.storyStatus === "generating") || 60_000,
+    gcTime: 0,
+  });
+  return { ...query, stillWaiting: polling.gaveUp };
+}
+
+export interface Proof {
+  status: "verified" | "revoked" | "not_found" | "not_ours" | "unavailable";
+  checkedAt: string;
+  /** What the blockchain says. null unless verified or revoked. */
+  record: {
+    region: string;
+    milestoneDate: string;
+    sdgIndicator: string;
+    coverageAmount: number | null;
+    recordedAt: string;
+    signedBy: string;
+  } | null;
+  revokedAt: string | null;
+  differences: ("region" | "milestoneDate" | "sdgIndicator" | "coverageAmount" | "photo")[];
+}
+
+/** The live check of the public record. Separate from the story, so a slow network delays only itself. */
+export function useProof(certificateId: string) {
+  return useQuery({
+    queryKey: ["proof", certificateId],
+    queryFn: async () => (await api.get<Envelope<Proof>>(`/story/${certificateId}/proof`)).data.data,
+    staleTime: 30_000,
   });
 }
