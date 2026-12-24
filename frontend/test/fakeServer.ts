@@ -64,8 +64,8 @@ export const founder = (part: Partial<NonNullable<FounderView["story"]>> | null 
     videoPublic: true,
     video: { state: "ready", reason: null },
     people: [
-      { id: "p1", name: "Person One", role: null, consentPublic: true },
-      { id: "p2", name: "Person Two", role: "Trainer", consentPublic: true },
+      { id: "p1", name: "Person One", role: null, publicRole: null, consentPublic: true },
+      { id: "p2", name: "Person Two", role: "Trainer", publicRole: "Trainer", consentPublic: true },
     ],
     ...part,
   },

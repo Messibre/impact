@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { VisitorView } from "../../../components/founder/VisitorView";
 import { VideoPlayer } from "../../../components/common/VideoPlayer";
 import { Button } from "../../../components/ui/Button";
@@ -16,6 +16,8 @@ import { ShareStory } from "./ShareStory";
 type Story = NonNullable<FounderView["story"]>;
 
 interface ManageStoryProps {
+  /** True when he just sent it, and the page changed under him. */
+  arrived: boolean;
   id: string;
   view: FounderView;
   story: Story;
@@ -26,12 +28,17 @@ interface ManageStoryProps {
   onDeleted: (result: { filesDeleted: boolean }) => void;
 }
 
-export function ManageStory({ id, view, story, stillWaiting, askAgain, reread, onDeleted }: ManageStoryProps) {
+export function ManageStory({ arrived, id, view, story, stillWaiting, askAgain, reread, onDeleted }: ManageStoryProps) {
   const { title, why } = visibility(story);
   const visitorsWatch = story.videoPublic && story.video.state === "ready";
   // Kept here, so that a changed choice does not load the video again.
   const video = useFounderVideo(id, story.video.state === "ready");
   const player = <OwnVideo id={id} story={story} video={video} stillWaiting={stillWaiting} askAgain={askAgain} />;
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (arrived) heading.current!.focus();
+  }, []);
 
   // The story is on the server. Names and recordings of an earlier try must not stay on this phone.
   useEffect(() => void deleteDraft(id), [id]);
@@ -39,7 +46,7 @@ export function ManageStory({ id, view, story, stillWaiting, askAgain, reread, o
   return (
     <div className="mx-auto max-w-page px-4 pt-2 sm:px-6 lg:pt-6">
       <header className="max-w-3xl">
-        <h1 className="text-display">{title}</h1>
+        <h1 ref={heading} tabIndex={-1} className="text-display">{title}</h1>
         <p className="mt-3 text-lg [overflow-wrap:anywhere]">{why}</p>
         <p className="mt-2 text-base text-ink-soft [overflow-wrap:anywhere]">
           {view.certificate.workshopName}, {view.certificate.region}, {formatDay(view.certificate.milestoneDate)}
@@ -70,7 +77,7 @@ export function ManageStory({ id, view, story, stillWaiting, askAgain, reread, o
               video={visitorsWatch ? player : null}
               instead={story.videoPublic && story.video.state === "making" ? "The video is being made. It appears here by itself." : undefined}
               sentence={story.sentencePublic ? story.milestoneText : ""}
-              people={story.people.filter((p) => p.consentPublic)}
+              people={story.people.filter((p) => p.consentPublic).map((p) => ({ name: p.name, role: p.publicRole }))}
             />
             {!story.sentencePublic && (
               <Notice className="mt-3" title="Visitors do not see your sentence">

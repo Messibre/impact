@@ -1,5 +1,6 @@
 import type { Draft, DraftPerson } from "./draft";
 import { formatSize } from "./format";
+import { mentions } from "./names";
 
 /** The same limits as the server, checked before anything is uploaded. */
 export const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -31,17 +32,18 @@ export function clipProblem(file: File): string | null {
   return null;
 }
 
-/** Private people whose name stands in the sentence. Everybody can read the sentence. */
-export function privateNamesIn(sentence: string, people: Pick<DraftPerson, "name" | "consentPublic">[]): string[] {
-  const text = sentence.normalize("NFKC").toLowerCase();
-  const mentions = (name: string) =>
-    name.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{M}\p{N}]+/u).some((part) => {
-      if (part.length < 2) return false;
-      if (!/^[\p{Script=Latin}\p{N}\p{M}]+$/u.test(part)) return text.includes(part);
-      return new RegExp(`(?<![\\p{L}\\p{N}])${part}(?![\\p{L}\\p{N}])`, "u").test(text);
-    });
-  return people.filter((p) => p.consentPublic === false && mentions(p.name)).map((p) => p.name.trim());
+type Named = Pick<DraftPerson, "name" | "consentPublic">;
+
+/** Private people whose name stands in this text. Everybody can read the sentence and the roles of public people. */
+export function privateNamesIn(text: string, people: Named[]): string[] {
+  return people.filter((p) => p.consentPublic === false && mentions(text, p.name)).map((p) => p.name.trim());
 }
+
+/** The same three rules as videoIsPublic, sentenceIsPublic and publicRole on the server. */
+export const videoIsPublic = (people: Named[]) => people.every((p) => p.consentPublic === true);
+export const sentenceIsPublic = (sentence: string, people: Named[]) =>
+  (people.length === 0 || people.some((p) => p.consentPublic === true)) && privateNamesIn(sentence, people).length === 0;
+export const publicRole = (role: string | null, people: Named[]) => (role && privateNamesIn(role, people).length ? null : role);
 
 /** What still stops this story from being sent, by step. Empty means ready. */
 export interface DraftProblems {
@@ -62,6 +64,9 @@ export function draftProblems(d: Draft): DraftProblems {
     problems.people = "Write a name for every person, or remove the empty row.";
   } else if (d.people.some((p) => p.consentPublic === null)) {
     problems.people = "Choose public or private for every person.";
+  } else {
+    const names = d.people.flatMap((p) => (p.consentPublic ? privateNamesIn(p.role, d.people) : []));
+    if (names.length) problems.people = `A role names ${[...new Set(names)].join(" and ")}, who chose private. Change the role.`;
   }
   if (!problems.people && !problems.sentence) {
     const names = privateNamesIn(d.sentence, d.people);

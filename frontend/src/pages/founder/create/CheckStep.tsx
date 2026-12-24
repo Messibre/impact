@@ -48,7 +48,7 @@ export function CheckStep({ draft, locked, onOpen }: { draft: Draft; locked: boo
             ) : (
               <ul className="mt-1 list-disc space-y-1.5 pl-5">
                 <li>
-                  The video, because {names} {seen.hiddenNames.length === 1 ? "is" : "are"} private. Only you can watch it after you log in.
+                  The video, because {names} {seen.hiddenNames.length === 1 ? "is" : "are"} private. It can be watched only with your login.
                 </li>
                 <li>
                   The {seen.hiddenNames.length === 1 ? "name" : "names"} {names}.

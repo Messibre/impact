@@ -42,7 +42,7 @@ export function PeopleConsent({ id, story, reread }: { id: string; story: Story;
         Who is public?
       </h2>
       {story.people.length === 0 ? (
-        <p className="mt-2">You said that nobody can be recognised in this story. If that is not right, delete the story and tell it again.</p>
+        <p className="mt-2">No person is entered in this story, so everybody can watch the video. If somebody can be recognised in it, delete the story and tell it again with that person.</p>
       ) : (
         <>
           <p className="mt-2">

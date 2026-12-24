@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, Envelope, Failure, toFailure } from "../lib/api";
 import type { Draft } from "../lib/draft";
 import { deleteDraft } from "../lib/draft";
+import { publicRole, sentenceIsPublic, videoIsPublic } from "../lib/storyRules";
 import { startSession, useSession } from "../lib/session";
 import { usePolling } from "./usePolling";
 
@@ -10,6 +11,8 @@ export interface FounderPerson {
   id: string;
   name: string;
   role: string | null;
+  /** What visitors read. Null when the role names a private person. */
+  publicRole: string | null;
   consentPublic: boolean;
 }
 
@@ -57,6 +60,19 @@ export function useFounderStory(certificateId: string) {
   return { ...query, stillWaiting: polling.gaveUp, askAgain: () => (polling.restart(), query.refetch()) };
 }
 
+type Story = NonNullable<FounderView["story"]>;
+
+/** The story after one confirmed change, with everything that follows from it. */
+function withConsent(story: Story, personId: string, consentPublic: boolean): Story {
+  const people = story.people.map((p) => (p.id === personId ? { ...p, consentPublic } : p));
+  return {
+    ...story,
+    videoPublic: videoIsPublic(people),
+    sentencePublic: sentenceIsPublic(story.milestoneText, people),
+    people: people.map((p) => ({ ...p, publicRole: publicRole(p.role, people) })),
+  };
+}
+
 /**
  * One switch per person, each with its own saving and error state. The screen
  * changes only after the server confirmed, so it never claims somebody is
@@ -72,14 +88,14 @@ export function useConsent(certificateId: string) {
     setFailed(({ [personId]: _old, ...rest }) => rest);
     try {
       await api.patch(`/certificates/${certificateId}/consent`, { people: [{ id: personId, consentPublic }] });
+      // An older answer that is still on its way must not bring back the old choice.
+      await queries.cancelQueries({ queryKey: founderKey(certificateId), exact: true });
       queries.setQueryData<FounderView>(founderKey(certificateId), (view) =>
-        view?.story
-          ? { ...view, story: { ...view.story, people: view.story.people.map((p) => (p.id === personId ? { ...p, consentPublic } : p)) } }
-          : view
+        view?.story ? { ...view, story: withConsent(view.story, personId, consentPublic) } : view
       );
       queries.removeQueries({ queryKey: ["story", certificateId] });
-      // The server decides what is public now (video, sentence).
-      await queries.invalidateQueries({ queryKey: founderKey(certificateId) });
+      // The server has the last word. If it does not answer now, the page is still right.
+      void queries.invalidateQueries({ queryKey: founderKey(certificateId) });
       return true;
     } catch (err) {
       setFailed((f) => ({ ...f, [personId]: toFailure(err) }));

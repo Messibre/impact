@@ -109,7 +109,7 @@ export function PeopleStep({ draft, change }: StepProps) {
         {privateOnes.length > 0 && (
           <Notice kind="care" title="The video will be hidden">
             {listNames(privateOnes.map((p) => p.name.trim() || "One person"))} {privateOnes.length === 1 ? "is" : "are"} private. You can still send
-            the story, but only you can watch the video.
+            the story, but the video can be watched only with your login.
           </Notice>
         )}
       </div>
