@@ -48,6 +48,21 @@ describe("admin token", () => {
   });
 });
 
+it("the admin finds every certificate, also old ones, to make a new password", async () => {
+  const db = await (await import("./helpers")).db();
+  const { id } = await issue();
+  const old = await db.certificate.findUniqueOrThrow({ where: { id }, include: { founder: true } });
+  const { id: _f, ...founder } = old.founder;
+  for (let i = 1; i <= 60; i++) {
+    const copy = await db.founder.create({ data: { ...founder, passwordHash: `none-${i}` } });
+    const { founder: _founder, ...rest } = old;
+    await db.certificate.create({ data: { ...rest, id: "0x" + i.toString(16).padStart(64, "0"), txHash: `0x${i}`, founderId: copy.id } });
+  }
+  const list = await request(app).get("/api/v1/admin/overview").set("Authorization", `Bearer ${ADMIN}`);
+  expect(list.body.data.certificates.length).toBeGreaterThanOrEqual(61);
+  expect(list.body.data.issuerName).toBe("Example Foundation");
+});
+
 describe("certificate ids", () => {
   it.each(["abc", "0x123", "0x" + "g".repeat(64), "%ZZ", "..%2Fadmin"])("answers %s with a client error, not a crash", async (id) => {
     for (const path of [`/story/${id}`, `/story/${id}/clip`, `/story/${id}/proof`]) {
@@ -115,6 +130,13 @@ describe("proof from the chain", () => {
     const p = await proof(id);
     expect(p.differences.sort()).toEqual(["milestoneDate", "sdgIndicator"]);
     expect(p.record.sdgIndicator).toBe("SDG 8");
+  });
+
+  it("does not call a photo recorded when the record holds none", async () => {
+    const { id } = await issue();
+    const db = await (await import("./helpers")).db();
+    await db.certificate.update({ where: { id }, data: { certificateImageUrl: "https://res.cloudinary.com/demo/later.jpg" } });
+    expect((await proof(id)).differences).toEqual(["photo"]);
   });
 
   it("does not show coverage 0 when none was given", async () => {

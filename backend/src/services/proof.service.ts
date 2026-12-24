@@ -78,7 +78,8 @@ async function compare(certificateId: string, record: ChainRecord): Promise<Proo
     milestoneDate: Math.floor(ours.milestoneDate.getTime() / 1000) === record.milestoneDate.getTime() / 1000,
     sdgIndicator: ours.sdgIndicator === record.sdgIndicator,
     coverageAmount: ours.coverageAmount === record.coverageAmount,
-    photo: (ours.imageHash ?? null) === record.imageHash,
+    // A photo we show must be in the record. "Neither has one" is no match then.
+    photo: (ours.imageHash ?? null) === record.imageHash && (!ours.certificateImageUrl || record.imageHash !== null),
   };
   return (Object.keys(same) as (keyof typeof same)[]).filter((field) => !same[field]);
 }

@@ -191,14 +191,14 @@ async function finishIssue(issue: CertificateIssue, certificateId: string): Prom
 
 export async function adminOverview() {
   const [unfinished, certificates] = await Promise.all([
-    prisma.certificateIssue.findMany({ where: { status: "SENT" }, orderBy: { createdAt: "desc" }, take: 20 }),
+    prisma.certificateIssue.findMany({ where: { status: "SENT" }, orderBy: { createdAt: "desc" } }),
     prisma.certificate.findMany({
       orderBy: { createdAt: "desc" },
-      take: 50,
       include: { founder: { select: { workshopName: true, region: true } }, storyMedia: { select: { id: true } } },
     }),
   ]);
   return {
+    issuerName: env.ISSUER_NAME || null,
     unfinished: unfinished.map((i) => toView(i)),
     certificates: certificates.map((c) => ({
       certificateId: c.id,

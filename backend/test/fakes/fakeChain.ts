@@ -79,7 +79,13 @@ export class FakeChain {
           return res.end("fake chain is down");
         }
         if (this.mode === "hang") return;
-        const body = JSON.parse(text);
+        let body: any;
+        try {
+          body = JSON.parse(text);
+        } catch {
+          res.statusCode = 400;
+          return res.end("not JSON\n");
+        }
         const list = Array.isArray(body) ? body : [body];
         const out = [];
         for (const call of list) {
