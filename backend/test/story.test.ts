@@ -67,6 +67,51 @@ describe("private people stay private", () => {
     expect(res.body.message).toMatch(/name/);
   });
 
+  it("shows no role that names a private person, and refuses a new one", async () => {
+    const f = await founder();
+    const refused = await upload(f, { people: [{ name: "Lina", consentPublic: false }, { name: "Dawit", role: "Teacher of Lina", consentPublic: true }] });
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toMatch(/role/i);
+    await upload(f, { people: [{ name: "Lina", consentPublic: true }, { name: "Dawit", role: "Teacher of Lina", consentPublic: true }] });
+    const role = async () => (await publicStory(f.id)).story.visiblePeople.find((p: { name: string }) => p.name === "Dawit").role;
+    expect(await role()).toBe("Teacher of Lina");
+    const people = (await manage(f)).story.people;
+    await consent(f, [{ id: people.find((p: { name: string }) => p.name === "Lina").id, consentPublic: false }]);
+    expect(await role()).toBeNull();
+    expect(JSON.stringify(await publicStory(f.id))).not.toContain("Lina");
+  });
+
+  it.each([
+    ["Jose sews well", "José"],
+    ["José sews well", "Jose"],
+    ["Annas shop is open", "Anna"],
+    ["Thanks to LinaBekele", "Lina Bekele"],
+    ["Thanks to Li\u200bna", "Lina"],
+    ["Thanks to O and all", "O"],
+    ["ipek sews well", "İpek"],
+  ])("finds the private name in “%s”", async (text, name) => {
+    const { mentions } = await import("../src/services/names");
+    expect(mentions(text, name)).toBe(true);
+  });
+
+  it.each([
+    ["We had a banner", "Ann"],
+    ["The annual course", "Ann"],
+    ["We planned it", "Lan"],
+    ["A good day", "Lina A."],
+  ])("does not see a name in “%s”", async (text, name) => {
+    const { mentions } = await import("../src/services/names");
+    expect(mentions(text, name)).toBe(false);
+  });
+
+  it("does not tell visitors by the waiting time that somebody is private", async () => {
+    const f = await founder();
+    await upload(f, { voice: media.voice(20), people: [{ name: "Private One", consentPublic: false }, { name: "Open Two", consentPublic: true }] });
+    expect((await publicStory(f.id)).storyStatus).toBe("generating");
+    await idle();
+    expect((await publicStory(f.id)).storyStatus).toBe("no_video");
+  });
+
   it("needs a clear choice for every person and never assumes one", async () => {
     const f = await founder();
     expect((await upload(f, { people: [{ name: "No Choice" }] })).status).toBe(400);
@@ -125,6 +170,33 @@ describe("uploads", () => {
     await idle();
     expect(filesOnDisk().length).toBe(before + 3); // voice, clip, video
     await vi.waitFor(() => expect(incomingFiles()).toEqual([]));
+  });
+
+  it("keeps the recordings when the story was saved but the database's answer got lost", async () => {
+    const f = await founder();
+    const prisma = await db();
+    const real = prisma.$transaction.bind(prisma) as (...args: unknown[]) => Promise<unknown>;
+    const spy = vi.spyOn(prisma, "$transaction").mockImplementationOnce((async (...args: unknown[]) => {
+      await real(...args);
+      throw new Error("connection lost");
+    }) as never);
+    expect((await upload(f)).status).toBe(201);
+    spy.mockRestore();
+    await idle();
+    expect((await clip(f.id)).status).toBe(200);
+    expect(await prisma.mediaDeletion.count()).toBe(0);
+  });
+
+  it("removes the recordings later when it cannot know whether the story was saved", async () => {
+    const f = await founder();
+    const before = filesOnDisk();
+    const prisma = await db();
+    const spy = vi.spyOn(prisma, "$transaction").mockRejectedValueOnce(new Error("connection lost"));
+    expect((await upload(f)).status).toBe(500);
+    spy.mockRestore();
+    const { cleanStorage } = await import("../src/services/storage.service");
+    await cleanStorage(new Date(Date.now() + 2 * 60 * 60_000));
+    expect(filesOnDisk()).toEqual(before);
   });
 
   it("says when a file is too large", async () => {

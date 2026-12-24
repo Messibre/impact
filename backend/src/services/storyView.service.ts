@@ -1,6 +1,6 @@
 import { env } from "../config/env";
 import { prisma } from "../utils/prisma";
-import { findStory, sentenceIsPublic, videoIsPublic, videoState } from "./story.service";
+import { findStory, publicRole, sentenceIsPublic, videoIsPublic, videoState } from "./story.service";
 
 /**
  * What a visitor may see. Reads only our own database, last and fresh on every
@@ -27,8 +27,9 @@ export interface PublicStory {
     visiblePeople: { name: string; role: string | null }[];
   };
   /**
-   * "no_video" covers a hidden and a failed video alike. A visitor must not be
-   * able to tell that somebody chose to be private.
+   * A hidden video looks like one that failed: first "generating", then
+   * "no_video". So the video alone does not tell a visitor that somebody chose
+   * to be private. A hidden sentence can still give a hint.
    */
   storyStatus: "not_started" | "generating" | "ready" | "no_video";
 }
@@ -62,9 +63,9 @@ export async function publicStory(certificateId: string): Promise<PublicStory | 
     story: {
       generatedClipUrl: ready ? `/api/v1/story/${certificateId}/clip` : null,
       milestoneText: sentenceIsPublic(story.milestoneText, story.people) ? story.milestoneText : "",
-      visiblePeople: story.people.filter((p) => p.consentPublic === true).map(({ name, role }) => ({ name, role })),
+      visiblePeople: story.people.filter((p) => p.consentPublic === true).map(({ name, role }) => ({ name, role: publicRole(role, story.people) })),
     },
-    storyStatus: ready ? "ready" : allowed && video.state === "making" ? "generating" : "no_video",
+    storyStatus: ready ? "ready" : video.state === "making" ? "generating" : "no_video",
   };
 }
 

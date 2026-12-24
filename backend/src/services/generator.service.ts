@@ -19,6 +19,7 @@ export type GenerationError = "FILES_MISSING" | "FAILED";
 const MAX_ATTEMPTS = 3;
 
 const queue: string[] = [];
+let current: string | null = null;
 let working: Promise<void> | null = null;
 let stopping = false;
 
@@ -46,10 +47,13 @@ export async function stopGeneration() {
 async function work() {
   while (queue.length) {
     const id = queue.shift()!;
+    current = id;
     try {
       await generate(id);
     } catch (err) {
       console.error(`[generator] story ${id}:`, describeError(err));
+    } finally {
+      current = null;
     }
   }
 }
@@ -98,7 +102,8 @@ async function fail(id: string, reason: GenerationError) {
 }
 
 /**
- * At start: continue with every story that has no video and no failure. A
+ * At start, and from time to time, because a story whose saving was not
+ * confirmed never reached the queue: continue with every story that has no video and no failure. A
  * video with zero attempts was made by the first version of this app. Those
  * can contain the GPS position of the phone, so they are made again.
  */
@@ -108,6 +113,7 @@ export async function recoverGeneration() {
     orderBy: { createdAt: "asc" },
   });
   for (const story of unfinished) {
+    if (story.id === current) continue;
     if (story.generationAttempts >= MAX_ATTEMPTS) await fail(story.id, "FAILED");
     else enqueueGeneration(story.id);
   }

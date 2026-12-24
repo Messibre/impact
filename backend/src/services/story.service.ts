@@ -5,6 +5,7 @@ import { ApiError } from "../utils/ApiError";
 import { checkPicture, voiceSeconds } from "./ffmpeg";
 import { detectFileType, FileType } from "./fileType";
 import { enqueueGeneration, GenerationError } from "./generator.service";
+import { mentions } from "./names";
 import { deleteFiles, fileExists, keepFiles, keyFromUrl, markForDeletion, pathOf, reserveFile, urlFromKey } from "./storage.service";
 import type { StoryRequest } from "../schemas/story.schema";
 
@@ -44,19 +45,9 @@ export function sentenceIsPublic(sentence: string, people: Pick<Person, "name" |
   return !people.some((p) => !p.consentPublic && mentions(sentence, p.name));
 }
 
-function mentions(sentence: string, name: string): boolean {
-  const text = sentence.normalize("NFKC").toLowerCase();
-  return name
-    .normalize("NFKC")
-    .toLowerCase()
-    .split(/[^\p{L}\p{M}\p{N}]+/u)
-    .some((part) => {
-      if (part.length < 2) return false;
-      // Amharic and other scripts attach endings and prefixes to names, so
-      // any appearance counts. In Latin script "Ann" must not match "planned".
-      if (!/^[\p{Script=Latin}\p{N}\p{M}]+$/u.test(part)) return text.includes(part);
-      return new RegExp(`(?<![\\p{L}\\p{N}])${part}(?![\\p{L}\\p{N}])`, "u").test(text);
-    });
+/** A role such as "Teacher of Lina" would name a private Lina. Then visitors get no role. */
+export function publicRole(role: string | null, people: Pick<Person, "name" | "consentPublic">[]): string | null {
+  return role && people.some((p) => !p.consentPublic && mentions(role, p.name)) ? null : role;
 }
 
 export async function assertNoStory(certificateId: string) {
@@ -68,6 +59,9 @@ export async function assertNoStory(certificateId: string) {
 export async function createStory(certificateId: string, voicePath: string, clipPath: string, story: StoryRequest) {
   if (story.people.some((p) => !p.consentPublic && mentions(story.milestoneText, p.name))) {
     throw new ApiError(400, "Your sentence contains the name of a person who wants to stay private. Please take the name out.");
+  }
+  if (story.people.some((p) => p.consentPublic && publicRole(p.role, story.people) !== p.role)) {
+    throw new ApiError(400, "A role contains the name of a person who wants to stay private. Please take the name out.");
   }
   const [voiceType, clipType] = await checkMedia(voicePath, clipPath);
   const voice = await reserveFile(voiceType.extension);
@@ -92,11 +86,16 @@ export async function createStory(certificateId: string, voicePath: string, clip
     enqueueGeneration(saved.id);
     return saved;
   } catch (err) {
-    await deleteFiles([voice, clip]);
     if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      await deleteFiles([voice, clip]);
       throw new ApiError(409, "This certificate already has a story");
     }
-    throw err;
+    // Only the answer may have got lost, and then the story is saved. Its files
+    // must stay. If it was not saved, they are still marked, and the cleaner removes them.
+    const saved = await prisma.storyMedia.findFirst({ where: { certificateId, voiceUrl: urlFromKey(voice) } });
+    if (!saved) throw err;
+    enqueueGeneration(saved.id);
+    return saved;
   }
 }
 
@@ -152,7 +151,14 @@ export async function founderView(certificateId: string) {
       sentencePublic: sentenceIsPublic(story.milestoneText, story.people),
       videoPublic: videoIsPublic(story.people),
       video: { state: video!.state, reason: video!.state === "failed" ? video!.reason : null },
-      people: story.people.map(({ id, name, role, consentPublic }) => ({ id, name, role, consentPublic })),
+      people: story.people.map(({ id, name, role, consentPublic }) => ({
+        id,
+        name,
+        role,
+        /** What visitors read. Null when the role names a private person. */
+        publicRole: publicRole(role, story.people),
+        consentPublic,
+      })),
     },
   };
 }

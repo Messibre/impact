@@ -11,6 +11,7 @@ async function main() {
   await prepareStorage();
   await recoverGeneration();
   const stopCleaner = startCleaner();
+  const lookAgain = setInterval(() => void recoverGeneration().catch(() => undefined), 5 * 60_000);
   const server = createApp().listen(port, () => console.log(`Proof of Impact backend listening on port ${port}`));
 
   // On a deploy: finish running requests, so an issue in progress is written
@@ -20,6 +21,7 @@ async function main() {
     if (stopping) return;
     stopping = true;
     stopCleaner();
+    clearInterval(lookAgain);
     setTimeout(() => process.exit(1), 25_000).unref();
     await Promise.all([new Promise((done) => server.close(done)), stopGeneration()]);
     await prisma.$disconnect();
