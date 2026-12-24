@@ -26,7 +26,7 @@ export function WhyBelieve({ id, state }: { id: string; state: CheckState }) {
       <p className="mt-3">{ANSWER[state]}</p>
       {!bad && (
         <ul className="mt-3 list-disc space-y-2 pl-5 marker:text-ink-soft">
-          <li>The record shows who wrote it and when.</li>
+          <li>The record shows which account wrote it and when. Verified means that it is the account of this organisation.</li>
           <li>Nobody can edit it afterwards. The organisation can only take it back, and then this page says so.</li>
           <li>The public record is not kept by us. Many computers around the world hold a copy, so you can check it without us.</li>
         </ul>

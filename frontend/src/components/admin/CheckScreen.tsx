@@ -2,7 +2,7 @@ import { IssueForm, useOverview } from "../../hooks/useAdmin";
 import { Certificate } from "../common/Certificate";
 import { Button } from "../ui/Button";
 import { Notice } from "../ui/Notice";
-import { PhotoPreview } from "./Photo";
+import { BlurredPreview, PhotoPreview } from "./Photo";
 import { Screen } from "./Screen";
 
 interface CheckScreenProps {
@@ -38,8 +38,14 @@ export function CheckScreen({ token, form, problem, onRecord, onChange }: CheckS
             <h2 className="text-heading">Photo</h2>
             {form.image ? (
               <>
-                <PhotoPreview file={form.image} className="mt-2 max-h-64 max-w-full" />
-                <p className="mt-2">This is your original. Visitors get only a blurred version, and the original is not kept.</p>
+                <div className="mt-2 grid grid-cols-2 items-start gap-4">
+                  <figure>
+                    <PhotoPreview file={form.image} className="max-w-full" />
+                    <figcaption className="mt-1 text-base">Your original. It is not kept</figcaption>
+                  </figure>
+                  <BlurredPreview file={form.image} className="max-w-full" />
+                </div>
+                <p className="mt-2">Visitors get only a blurred version. Do not use a photo where one face fills the picture: somebody who knows the person could still guess.</p>
               </>
             ) : (
               <p className="mt-1">You chose no photo. You cannot add one later.</p>

@@ -13,7 +13,7 @@ export function FounderPart({ view: { story, storyStatus }, stillWaiting }: { vi
   ) : (
     <div className={`flex flex-col justify-center bg-ink-deep px-5 py-8 sm:px-8 ${generating ? "min-h-60" : ""}`}>
       {generating && !stillWaiting ? (
-        <Waiting>The video is being made. It appears here by itself.</Waiting>
+        <Waiting>The video is being made. If everybody in it is public, it appears here by itself.</Waiting>
       ) : (
         <p role="status">
           {generating

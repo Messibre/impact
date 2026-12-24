@@ -130,7 +130,7 @@ describe("public story", () => {
   it("shows the workshop photo with an honest caption", async () => {
     open(withPhoto());
     expect(await screen.findByRole("img", { name: /workshop photo/i })).toHaveAttribute("src", PHOTO);
-    expect(await screen.findByText(/the photo that was recorded with the certificate/i)).toHaveTextContent(/blurred/i);
+    expect(await screen.findByText(/fingerprint of a photo, and it is the one in our notes/i)).toHaveTextContent(/blurred/i);
   });
   it("does not show a photo that is not the recorded one", async () => {
     open(withPhoto(), proof({ differences: ["photo"] }));

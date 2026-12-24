@@ -45,7 +45,7 @@ function CheckForm() {
 }
 
 const SHOWS = [
-  "That the organisation behind this website wrote it, and on which day.",
+  "That it was written with the account of the organisation behind this website, and on which day.",
   "That the place, the date, the goal and the number are still what was written that day.",
   "Whether the organisation has taken the certificate back.",
 ];
@@ -95,7 +95,7 @@ export default function HomePage() {
             <div className="md:pr-10">
               <h3 className="text-heading">First comes the certificate</h3>
               <p className="mt-2">
-                The organisation that supports the workshop writes the place, the date, the goal and the number of people into a public record. Nobody
+                The organisation that supports the workshop writes the place, the date, the goal and, if it wants, a number into a public record. Nobody
                 can edit it afterwards.
               </p>
             </div>

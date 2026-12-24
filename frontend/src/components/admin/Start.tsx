@@ -52,6 +52,12 @@ export function Start({ token, onNew, onContinue, onNewPassword, onRefused }: St
         {!data && !error && <Waiting>Loading your certificates</Waiting>}
         {data && data.unfinished.length > 0 && <Unfinished issues={data.unfinished} onContinue={onContinue} />}
         {data && <Issued certificates={data.certificates} onNewPassword={onNewPassword} />}
+        {data && (
+          <p className="max-w-text text-base text-ink-soft [overflow-wrap:anywhere]">
+            The server sees your internet address as {data.clientAddress}. If that is not your own address, the server setting TRUST_PROXY_HOPS is
+            wrong, and strangers could block logins.
+          </p>
+        )}
       </div>
     </Screen>
   );

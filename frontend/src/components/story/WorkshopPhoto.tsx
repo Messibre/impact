@@ -11,17 +11,17 @@ export function WorkshopPhoto({ url, check: { state, proof } }: { url: string | 
       ) : (
         <img
           src={url}
-          alt="Workshop photo, too blurred to recognise anybody"
+          alt="Strongly blurred workshop photo"
           loading="lazy"
           onError={() => setFailed(true)}
           className="aspect-[4/3] w-full bg-desk object-contain sm:w-1/2"
         />
       )}
       <figcaption className="px-3 py-4 text-base sm:flex-1 sm:px-5">
-        <span className="font-semibold">Workshop photo from the organisation.</span> Our server blurred it on purpose, so that nobody can be
-        recognised.{" "}
+        <span className="font-semibold">Workshop photo from the organisation.</span> Our server blurred it on purpose, so that faces
+        are hard to recognise.{" "}
         {proof?.record && state === "verified"
-          ? "It is the photo that was recorded with the certificate."
+          ? "The certificate holds the fingerprint of a photo, and it is the one in our notes. We do not check the picture itself again here."
           : proof?.record && state === "revoked"
             ? "It was recorded with the certificate that was taken back."
             : "We have not checked that it is the photo that was recorded."}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { photoProblem } from "./issueRules";
 
 /** The chosen photo, still only on this device. */
@@ -13,6 +13,35 @@ export function PhotoPreview({ file, className = "" }: { file: File; className?:
   }, [file]);
   if (broken) return <p className="font-medium text-stop">This photo cannot be shown. The file may be damaged. Please choose another one.</p>;
   return url && <img src={url} alt="The photo you chose" onError={() => setBroken(true)} className={`border border-hair bg-sheet object-contain ${className}`} />;
+}
+
+/** About what visitors will see. Made on this device with the same strength as blurPhoto on the server. */
+export function BlurredPreview({ file, className = "" }: { file: File; className?: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const draw = async () => {
+      const small = await createImageBitmap(file, { resizeWidth: 16, resizeQuality: "high" });
+      const paper = canvas.current?.getContext("2d");
+      if (!active || !paper) return;
+      const { width, height } = paper.canvas;
+      const scale = Math.min(width / small.width, height / small.height);
+      const [w, h] = [small.width * scale, small.height * scale];
+      paper.clearRect(0, 0, width, height);
+      paper.filter = `blur(${scale / 3}px)`;
+      paper.drawImage(small, (width - w) / 2, (height - h) / 2, w, h);
+      setShown(true);
+    };
+    draw().catch(() => active && setShown(false));
+    return () => void (active = false);
+  }, [file]);
+  return (
+    <figure hidden={!shown}>
+      <canvas ref={canvas} width={480} height={360} role="img" aria-label="The blurred photo" className={`border border-hair bg-sheet ${className}`} />
+      <figcaption className="mt-1 text-base">About how visitors will see it</figcaption>
+    </figure>
+  );
 }
 
 interface PhotoInputProps {
