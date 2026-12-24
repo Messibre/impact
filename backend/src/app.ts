@@ -23,6 +23,7 @@ export function createApp(): Express {
       contentSecurityPolicy: {
         directives: {
           defaultSrc: ["'self'"],
+          frameAncestors: ["'none'"],
           imgSrc: ["'self'", "data:", "blob:", "https://res.cloudinary.com"],
           mediaSrc: ["'self'", "blob:"],
           styleSrc: ["'self'", "'unsafe-inline'"],
@@ -55,15 +56,30 @@ export function createApp(): Express {
 
 /**
  * One-domain deployment: serve the built website from the same address as the
- * API. Skipped when there is no build, as in development and on Render.
+ * API, with the same rules as frontend/vercel.json. Skipped when there is no
+ * build, as in development and on Render.
  */
 function serveWebsite(app: Express) {
   const candidates = [env.FRONTEND_DIST_DIR, path.resolve("../frontend/dist"), path.resolve("frontend/dist")];
-  const dist = candidates.find((dir) => dir && fs.existsSync(path.join(dir, "index.html")));
-  if (!dist) return;
-  app.use(express.static(dist));
-  app.get("*", (req, res, next) => {
-    if (path.extname(req.path)) return next(); // a missing file is a 404, not a page
-    res.sendFile(path.resolve(dist, "index.html"));
+  const found = candidates.find((dir) => dir && fs.existsSync(path.join(dir, "app.html")));
+  if (!found) return;
+  const dist = path.resolve(found);
+  app.use((_req, res, next) => {
+    res.set({
+      "X-Frame-Options": "DENY",
+      "Permissions-Policy": "camera=(self), microphone=(self), geolocation=(), payment=(), usb=()",
+    });
+    next();
+  });
+  app.get("/index.html", (_req, res) => res.redirect(301, "/"));
+  // Story, founder and admin links get the empty page. It names nobody, and search engines leave it out.
+  app.get(["/story/*", "/upload/*", "/admin/*", "/app.html"], (_req, res) => {
+    res.set("X-Robots-Tag", "noindex").sendFile(path.join(dist, "app.html"));
+  });
+  // The names of these files change with their content.
+  app.use("/assets", express.static(path.join(dist, "assets"), { immutable: true, maxAge: "1y", index: false, redirect: false }));
+  app.use(express.static(dist, { redirect: false }));
+  app.get("*", (_req, res) => {
+    res.status(404).set("X-Robots-Tag", "noindex").sendFile(path.join(dist, "404.html"));
   });
 }
