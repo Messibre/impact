@@ -4,15 +4,17 @@ import { consentUpdateSchema, storySchema } from "../schemas/story.schema";
 import { getProof } from "../services/proof.service";
 import { pathOf } from "../services/storage.service";
 import * as stories from "../services/story.service";
-import { publicClipKey, publicStory } from "../services/storyView.service";
+import { certificateOfTransaction, publicClipKey, publicStory } from "../services/storyView.service";
 import { ApiError } from "../utils/ApiError";
 import { sendResponse } from "../utils/ApiResponse";
 import { asyncHandler } from "../utils/asyncHandler";
 
 export const getPublicStory = asyncHandler(async (req, res) => {
   const view = await publicStory(req.params.certificateId);
-  if (!view) throw new ApiError(404, "Certificate not found");
-  sendResponse(res, 200, "Story retrieved", view);
+  if (view) return void sendResponse(res, 200, "Story retrieved", view);
+  const certificateId = await certificateOfTransaction(req.params.certificateId);
+  if (!certificateId) throw new ApiError(404, "Certificate not found");
+  sendResponse(res, 404, "This is a transaction number, not a certificate ID", { certificateId });
 });
 
 export const getStoryProof = asyncHandler(async (req, res) => {

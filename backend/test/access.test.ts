@@ -61,6 +61,13 @@ describe("certificate ids", () => {
     expect((await request(app).get(`/api/v1/story/0x${"a".repeat(64)}/proof`)).status).toBe(404);
     expect(chain.calls.length).toBe(calls);
   });
+  it("points to the certificate when somebody uses the transaction number", async () => {
+    const { id } = await issue();
+    const { txHash } = (await publicStory(id)).certificate;
+    const res = await request(app).get(`/api/v1/story/${txHash}`);
+    expect(res.status).toBe(404);
+    expect(res.body.data).toEqual({ certificateId: id });
+  });
   it("accepts an id in capitals", async () => {
     const { id } = await issue();
     expect((await publicStory("0x" + id.slice(2).toUpperCase())).certificate.id).toBe(id);

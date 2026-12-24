@@ -68,6 +68,12 @@ export async function publicStory(certificateId: string): Promise<PublicStory | 
   };
 }
 
+/** People often paste the transaction number instead. It looks exactly like a certificate id. */
+export async function certificateOfTransaction(txHash: string): Promise<string | null> {
+  const certificate = await prisma.certificate.findFirst({ where: { txHash }, select: { id: true } });
+  return certificate?.id ?? null;
+}
+
 /** The file a visitor may watch right now, or null. */
 export async function publicClipKey(certificateId: string): Promise<string | null> {
   const story = await findStory(certificateId);
