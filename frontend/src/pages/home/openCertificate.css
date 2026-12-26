@@ -1,0 +1,59 @@
+/* Without these rules the sheet simply lies open. Only transform and opacity move, so nothing shifts. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  .open-certificate {
+    perspective: 1800px;
+  }
+  .open-certificate-story::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Side by side: the story swings out to the right once the page is there. */
+  @media (min-width: 768px) {
+    .open-certificate-story {
+      transform-origin: left center;
+      animation: unfold-right 1.3s cubic-bezier(0.22, 0.7, 0.2, 1) 0.5s backwards;
+    }
+    .open-certificate-story::after {
+      animation: leave-shade 1.3s ease-out 0.5s backwards;
+    }
+  }
+
+  /* On a phone the story lies below the certificate and folds down while the reader scrolls to it. */
+  @media (max-width: 767.98px) {
+    @supports (animation-timeline: view()) {
+      .open-certificate-story {
+        view-timeline: --story;
+        transform-origin: center top;
+        animation: unfold-down linear both;
+        animation-timeline: --story;
+        animation-range: entry 5% entry 65%;
+      }
+      .open-certificate-story::after {
+        animation: leave-shade linear both;
+        animation-timeline: --story;
+        animation-range: entry 5% entry 65%;
+      }
+    }
+  }
+}
+
+@keyframes unfold-right {
+  from {
+    transform: rotateY(90deg);
+  }
+}
+@keyframes unfold-down {
+  from {
+    transform: rotateX(-72deg);
+  }
+}
+@keyframes leave-shade {
+  from {
+    opacity: 0.6;
+  }
+}

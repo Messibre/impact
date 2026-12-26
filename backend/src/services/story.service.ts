@@ -1,214 +1,209 @@
+import fs from "fs/promises";
+import { Prisma, type Person, type StoryMedia } from "@prisma/client";
 import { prisma } from "../utils/prisma";
 import { ApiError } from "../utils/ApiError";
-import { deleteFile, keyFromUrl } from "./storage.service";
-import { generateArtifacts } from "./generator.service";
-
-// Minimal shape of the transaction client used below — avoids depending
-// on Prisma's generated `Prisma.TransactionClient` type directly, which
-// keeps this file typecheckable even before `prisma generate` has run.
-interface TxClient {
-  person: {
-    update: (args: { where: { id: string }; data: { consentPublic: boolean } }) => Promise<{
-      id: string;
-      consentPublic: boolean;
-    }>;
-  };
-  storyMedia: {
-    update: (args: { where: { certificateId: string }; data: { updatedAt: Date } }) => Promise<unknown>;
-  };
-}
+import { checkPicture, voiceSeconds } from "./ffmpeg";
+import { detectFileType, FileType } from "./fileType";
+import { enqueueGeneration, GenerationError } from "./generator.service";
+import { mentions } from "./names";
+import { deleteFiles, fileExists, keepFiles, keyFromUrl, markForDeletion, pathOf, reserveFile, urlFromKey } from "./storage.service";
+import type { StoryRequest } from "../schemas/story.schema";
 
 /**
- * IMPORTANT — architecture guardrail (spec section 3):
- * This file must NEVER import chain.service.ts, directly or indirectly.
- * purgeStoryMedia (off-chain deletion) lives here specifically so that
- * fact is structurally checkable: grep this file's imports and you will
- * never find chain.service.ts. The read-side function that DOES need an
- * on-chain lookup (assembleStoryView) lives in storyView.service.ts
- * instead, precisely to keep that import out of this file.
+ * IMPORTANT, architecture guardrail (spec section 3):
+ * This file must NEVER import chain.service.ts, directly or indirectly, so
+ * deleting a story can never touch the blockchain. test/architecture.test.ts
+ * walks the imports and fails if that changes. The chain is read only in
+ * proof.service.ts.
  */
 
-export interface PersonInput {
-  name: string;
-  role?: string;
-  consentPublic: boolean;
+const MIN_VOICE_SECONDS = 3;
+
+export type VideoState =
+  | { state: "making" }
+  | { state: "ready"; key: string }
+  | { state: "failed"; reason: GenerationError };
+
+/** The one place that decides whether a story has a usable video. */
+export async function videoState(story: StoryMedia): Promise<VideoState> {
+  if (story.generationError) return { state: "failed", reason: story.generationError as GenerationError };
+  // Zero attempts: made by the first version, may contain a GPS position. See recoverGeneration().
+  if (!story.generatedClipUrl || story.generationAttempts === 0) return { state: "making" };
+  const key = keyFromUrl(story.generatedClipUrl);
+  return (await fileExists(key)) ? { state: "ready", key } : { state: "failed", reason: "FILES_MISSING" };
 }
 
-export async function createStoryMedia(
-  certificateId: string,
-  voiceUrl: string,
-  clipUrl: string,
-  milestoneText: string,
-  people: PersonInput[]
-) {
-  const existing = await prisma.storyMedia.findUnique({ where: { certificateId } });
-  if (existing) {
-    throw new ApiError(409, "Story already exists for this certificate");
-  }
-
-  // NO-DEFAULT-CONSENT GUARDRAIL: every person must have consentPublic
-  // explicitly present as a boolean. Missing/undefined is a validation
-  // error, never an implicit "yes". (Also enforced in story.schema.ts
-  // via Zod before this ever runs — this is the belt-and-braces check.)
-  for (const person of people) {
-    if (typeof person.consentPublic !== "boolean") {
-      throw new ApiError(400, "Consent must be explicitly set for every tagged person");
-    }
-  }
-
-  const storyMedia = await prisma.storyMedia.create({
-    data: {
-      certificateId,
-      voiceUrl,
-      clipUrl,
-      milestoneText,
-      people: {
-        // people array may legitimately be empty (machines-only footage).
-        // Duplicate names are allowed — consent is tracked per row, not per name.
-        create: people.map((p) => ({
-          name: p.name,
-          role: p.role,
-          consentPublic: p.consentPublic,
-        })),
-      },
-    },
-    include: { people: true },
-  });
-
-  // If generation fails after the raw upload succeeds, don't roll back
-  // the StoryMedia write — the raw upload succeeding is independently
-  // valuable. Fire-and-forget; errors are logged, not thrown to the caller,
-  // since the controller has already responded 201.
-  generateArtifacts(storyMedia.id).catch((err) => {
-    console.error(`[story.service] generateArtifacts failed for ${storyMedia.id}:`, err);
-  });
-
-  return storyMedia;
-}
+/** One private person hides the whole video, because we cannot remove a single face or voice. */
+export const videoIsPublic = (people: Pick<Person, "consentPublic">[]) => people.every((p) => p.consentPublic === true);
 
 /**
- * Founder-scoped roster read. Returns EVERY Person tied to this
- * certificate's StoryMedia regardless of consentPublic — this is what the
- * founder dashboard uses to toggle people back on after they were set
- * private. It is NOT a violation of the public "no hint of removal" rule
- * (spec section 8): the route is authenticated and scoped to the founder
- * who owns this data. Keep this separate from assembleStoryView, whose
- * public output must stay consent-filtered.
+ * The sentence is free text and may name somebody. It is hidden when it
+ * contains a name of a private person, and when nobody in the story is public.
  */
-export async function listCertificatePeople(
-  certificateId: string
-): Promise<{ id: string; name: string; role: string | null; consentPublic: boolean }[]> {
-  const storyMedia = await prisma.storyMedia.findUnique({
-    where: { certificateId },
-    include: { people: true },
-  });
-
-  if (!storyMedia) {
-    throw new ApiError(404, "No story found");
-  }
-
-  return storyMedia.people.map(
-    (p: { id: string; name: string; role: string | null; consentPublic: boolean }) => ({
-      id: p.id,
-      name: p.name,
-      role: p.role,
-      consentPublic: p.consentPublic,
-    })
-  );
+export function sentenceIsPublic(sentence: string, people: Pick<Person, "name" | "consentPublic">[]): boolean {
+  if (people.length > 0 && people.every((p) => !p.consentPublic)) return false;
+  return !people.some((p) => !p.consentPublic && mentions(sentence, p.name));
 }
 
-export async function setPersonConsent(
-  certificateId: string,
-  updates: { id: string; consentPublic: boolean }[]
-): Promise<{ id: string; consentPublic: boolean }[]> {
-  const storyMedia = await prisma.storyMedia.findUnique({
-    where: { certificateId },
-    include: { people: true },
-  });
+/** A role such as "Teacher of Lina" would name a private Lina. Then visitors get no role. */
+export function publicRole(role: string | null, people: Pick<Person, "name" | "consentPublic">[]): string | null {
+  return role && people.some((p) => !p.consentPublic && mentions(role, p.name)) ? null : role;
+}
 
-  if (!storyMedia) {
-    throw new ApiError(404, "Person not found");
+export async function assertNoStory(certificateId: string) {
+  if (await prisma.storyMedia.count({ where: { certificateId } })) {
+    throw new ApiError(409, "This certificate already has a story");
   }
+}
 
-  const validIds = new Set(storyMedia.people.map((p: { id: string }) => p.id));
-
-  // Reject the whole batch if any id doesn't belong to this certificate's
-  // StoryMedia — no partial writes, to avoid a founder token flipping
-  // another certificate's consent by guessing a Person id.
-  for (const update of updates) {
-    if (!validIds.has(update.id)) {
-      throw new ApiError(404, "Person not found");
-    }
+export async function createStory(certificateId: string, voicePath: string, clipPath: string, story: StoryRequest) {
+  if (story.people.some((p) => !p.consentPublic && mentions(story.milestoneText, p.name))) {
+    throw new ApiError(400, "Your sentence contains the name of a person who wants to stay private. Please take the name out.");
   }
-
-  const results: { id: string; consentPublic: boolean }[] = [];
-  await prisma.$transaction(async (tx: TxClient) => {
-    for (const update of updates) {
-      const updated = await tx.person.update({
-        where: { id: update.id },
-        data: { consentPublic: update.consentPublic },
+  if (story.people.some((p) => p.consentPublic && publicRole(p.role, story.people) !== p.role)) {
+    throw new ApiError(400, "A role contains the name of a person who wants to stay private. Please take the name out.");
+  }
+  const [voiceType, clipType] = await checkMedia(voicePath, clipPath);
+  const voice = await reserveFile(voiceType.extension);
+  const clip = await reserveFile(clipType.extension);
+  try {
+    await fs.rename(voicePath, pathOf(voice));
+    await fs.rename(clipPath, pathOf(clip));
+    const saved = await prisma.$transaction(async (tx) => {
+      await keepFiles(tx, [voice, clip]);
+      return tx.storyMedia.create({
+        data: {
+          certificateId,
+          voiceUrl: urlFromKey(voice),
+          clipUrl: urlFromKey(clip),
+          milestoneText: story.milestoneText,
+          // consentPublic has no default anywhere. story.schema.ts refuses a
+          // person without it, and so does the database.
+          people: { create: story.people.map((p) => ({ name: p.name, role: p.role, consentPublic: p.consentPublic })) },
+        },
       });
-      results.push({ id: updated.id, consentPublic: updated.consentPublic });
-    }
-    // Bump StoryMedia.updatedAt so anything watching that timestamp sees
-    // the change; assembleStoryView itself always reads fresh regardless.
-    await tx.storyMedia.update({
-      where: { certificateId },
-      data: { updatedAt: new Date() },
     });
+    enqueueGeneration(saved.id);
+    return saved;
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      await deleteFiles([voice, clip]);
+      throw new ApiError(409, "This certificate already has a story");
+    }
+    // Only the answer may have got lost, and then the story is saved. Its files
+    // must stay. If it was not saved, they are still marked, and the cleaner removes them.
+    const saved = await prisma.storyMedia.findFirst({ where: { certificateId, voiceUrl: urlFromKey(voice) } });
+    if (!saved) throw err;
+    enqueueGeneration(saved.id);
+    return saved;
+  }
+}
+
+async function checkMedia(voicePath: string, clipPath: string): Promise<[FileType, FileType]> {
+  const [voice, clip] = [await detectFileType(voicePath), await detectFileType(clipPath)];
+  if (clip === "heic") throw new ApiError(400, "This photo format (HEIC) is not supported. Please choose a JPEG photo or take a new one here.");
+  if (!clip || clip.kind === "audio") throw new ApiError(400, "The clip must be a video (MP4, MOV, WebM) or a photo (JPEG, PNG, WebP).");
+  if (!voice || voice === "heic" || voice.kind === "photo") {
+    throw new ApiError(400, "The voice must be a sound recording (MP3, M4A, WAV, OGG, WebM).");
+  }
+  let seconds: number;
+  try {
+    seconds = await voiceSeconds(voicePath);
+  } catch {
+    throw new ApiError(400, "We could not hear anything in the voice file. Please record it again.");
+  }
+  if (seconds < MIN_VOICE_SECONDS) throw new ApiError(400, "The voice is too short. Please record at least 3 seconds.");
+  try {
+    await checkPicture(clipPath, clip.kind === "photo");
+  } catch {
+    throw new ApiError(400, "We could not open the clip. Please record it again or choose another file.");
+  }
+  return [voice, clip];
+}
+
+export const findStory = (certificateId: string) =>
+  prisma.storyMedia.findUnique({
+    where: { certificateId },
+    // By name, never by last change: an order that moves would show who changed their mind.
+    include: { people: { orderBy: [{ name: "asc" }, { id: "asc" }] } },
   });
 
-  return results;
+/**
+ * Everything the founder manages, private people included. Reads only our own
+ * database, so consent can be changed while the blockchain is unreachable.
+ */
+export async function founderView(certificateId: string) {
+  const certificate = await prisma.certificate.findUnique({ where: { id: certificateId }, include: { founder: true } });
+  if (!certificate) throw new ApiError(404, "Certificate not found");
+  const story = await findStory(certificateId);
+  const video = story && (await videoState(story));
+  return {
+    certificate: {
+      id: certificate.id,
+      workshopName: certificate.founder.workshopName,
+      region: certificate.founder.region,
+      sdgIndicator: certificate.sdgIndicator,
+      milestoneDate: certificate.milestoneDate.toISOString(),
+      coverageAmount: certificate.coverageAmount,
+    },
+    story: story && {
+      milestoneText: story.milestoneText,
+      sentencePublic: sentenceIsPublic(story.milestoneText, story.people),
+      videoPublic: videoIsPublic(story.people),
+      video: { state: video!.state, reason: video!.state === "failed" ? video!.reason : null },
+      people: story.people.map(({ id, name, role, consentPublic }) => ({
+        id,
+        name,
+        role,
+        /** What visitors read. Null when the role names a private person. */
+        publicRole: publicRole(role, story.people),
+        consentPublic,
+      })),
+    },
+  };
+}
+
+export async function setPersonConsent(certificateId: string, updates: { id: string; consentPublic: boolean }[]) {
+  return prisma.$transaction(async (tx) => {
+    const story = await tx.storyMedia.findUnique({ where: { certificateId } });
+    if (!story) throw new ApiError(404, "Person not found");
+    for (const { id, consentPublic } of updates) {
+      // storyMediaId in the filter: a founder can never reach another story's people.
+      const { count } = await tx.person.updateMany({ where: { id, storyMediaId: story.id }, data: { consentPublic } });
+      if (!count) throw new ApiError(404, "Person not found");
+    }
+    return updates;
+  });
+}
+
+export async function remakeVideo(certificateId: string) {
+  const story = await findStory(certificateId);
+  if (!story) throw new ApiError(404, "No story found");
+  if ((await videoState(story)).state === "making") return;
+  if (!(await fileExists(keyFromUrl(story.voiceUrl))) || !(await fileExists(keyFromUrl(story.clipUrl)))) {
+    throw new ApiError(409, "The recordings are no longer on the server. Please delete this story and add it again.");
+  }
+  await prisma.storyMedia.updateMany({ where: { id: story.id }, data: { generationError: null, generationAttempts: 0 } });
+  enqueueGeneration(story.id);
 }
 
 /**
- * Deletes all off-chain story content for a certificate. Leaves the
- * on-chain Certificate row (txHash, mediaHash) completely untouched —
- * this function has no import path to chain.service.ts at all, enforced
- * structurally by this file's import list, not just by convention.
+ * Deletes everything a story consists of. The certificate row and the record
+ * on the chain are untouched: this file has no import path to the chain.
+ * Returns false when a file could not be removed yet. The cleaner continues.
  */
-export async function purgeStoryMedia(certificateId: string): Promise<void> {
-  const storyMedia = await prisma.storyMedia.findUnique({
-    where: { certificateId },
-    include: { people: true },
+export async function deleteStory(certificateId: string): Promise<{ filesDeleted: boolean }> {
+  const keys = await prisma.$transaction(async (tx) => {
+    // Locked before reading: a video that is being saved right now is then
+    // either already in the row, or its save finds no row and removes the file.
+    await tx.$queryRaw`SELECT id FROM proof_of_impact."StoryMedia" WHERE "certificateId" = ${certificateId} FOR UPDATE`;
+    const story = await tx.storyMedia.findUnique({ where: { certificateId } });
+    if (!story) throw new ApiError(404, "No story found");
+    const files = [story.voiceUrl, story.clipUrl, story.generatedClipUrl].filter((u) => u !== null).map(keyFromUrl);
+    await markForDeletion(tx, files);
+    const { count } = await tx.storyMedia.deleteMany({ where: { id: story.id } }); // people cascade
+    if (!count) throw new ApiError(404, "No story found");
+    return files;
   });
-
-  if (!storyMedia) {
-    throw new ApiError(404, "No story found");
-  }
-
-  // FR-17 trust guarantee: read Certificate's chain-derived fields before
-  // and after this operation and assert they're byte-for-byte identical.
-  const before = await prisma.certificate.findUnique({
-    where: { id: certificateId },
-    select: { txHash: true, mediaHash: true },
-  });
-
-  const fileKeys = [keyFromUrl(storyMedia.voiceUrl), keyFromUrl(storyMedia.clipUrl)];
-  if (storyMedia.generatedClipUrl) fileKeys.push(keyFromUrl(storyMedia.generatedClipUrl));
-
-  // Cascading delete IS allowed here: StoryMedia -> Person only.
-  await prisma.storyMedia.delete({ where: { certificateId } });
-
-  for (const key of fileKeys) {
-    await deleteFile(key);
-  }
-
-  const after = await prisma.certificate.findUnique({
-    where: { id: certificateId },
-    select: { txHash: true, mediaHash: true },
-  });
-
-  const unchanged = before?.txHash === after?.txHash && before?.mediaHash === after?.mediaHash;
-  console.log(
-    `[story.service] purgeStoryMedia trust-guarantee check for ${certificateId}: ` +
-      `Certificate.txHash/mediaHash unchanged = ${unchanged}`
-  );
-  if (!unchanged) {
-    // This should be structurally impossible since this function never
-    // touches the Certificate row — but log loudly if it ever isn't true.
-    console.error(
-      `[story.service] CRITICAL: Certificate fields changed during purgeStoryMedia for ${certificateId}`
-    );
-  }
+  return { filesDeleted: (await deleteFiles(keys)).length === 0 };
 }

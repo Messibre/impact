@@ -1,116 +1,120 @@
 import path from "path";
-import ffmpeg from "fluent-ffmpeg";
-import { v4 as uuid } from "uuid";
 import { prisma } from "../utils/prisma";
-import { ApiError } from "../utils/ApiError";
+import { describeError } from "../utils/log";
+import { makeVideo, stopAll, voiceSeconds } from "./ffmpeg";
+import { deleteFiles, fileExists, keepFiles, keyFromUrl, markForDeletion, pathOf, reserveFile, urlFromKey } from "./storage.service";
 
 /**
- * Produces the 30-second narrated clip + shareable webpage slug from the
- * raw voice note + clip/photo + milestone text. Runs in the background —
- * the controller has already responded 201 with status: "generating"
- * before this is called.
+ * Makes the narrated video from the voice and the clip or photo, one at a
+ * time: each needs up to 400 MB, and the server is small.
  *
- * English-caption/TTS work (FR-19 stretch) is a separate, isolated
- * function (see generateCaptions below) so it never blocks the core
- * clip assembly.
+ * The queue itself is only in memory. What is still to be made is always
+ * readable from the database, so recoverGeneration() rebuilds it at start.
  */
 
-const LOCAL_DIR = process.env.STORAGE_LOCAL_DIR || "./uploads";
-const MIN_VOICE_SECONDS = 3;
+/** Why there is no video. The founder page turns each into a sentence. */
+export type GenerationError = "FILES_MISSING" | "FAILED";
 
-async function probeDuration(filePath: string): Promise<number> {
-  return new Promise((resolve, reject) => {
-    ffmpeg.ffprobe(filePath, (err, data) => {
-      if (err) return reject(err);
-      resolve(data.format.duration ?? 0);
-    });
+// A file that crashes the whole server would otherwise do so at every start.
+const MAX_ATTEMPTS = 3;
+
+const queue: string[] = [];
+let current: string | null = null;
+let working: Promise<void> | null = null;
+let stopping = false;
+
+export function enqueueGeneration(storyMediaId: string) {
+  if (stopping) return;
+  if (!queue.includes(storyMediaId)) queue.push(storyMediaId);
+  working ??= work().finally(() => {
+    working = null;
+    if (queue.length && !stopping) enqueueGeneration(queue[0]);
   });
 }
 
-async function assembleClip(voicePath: string, clipPath: string, outputPath: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    ffmpeg()
-      .input(clipPath)
-      .input(voicePath)
-      .outputOptions(["-map 0:v:0", "-map 1:a:0", "-shortest", "-t 30"])
-      .output(outputPath)
-      .on("end", () => resolve())
-      .on("error", (err) => reject(err))
-      .run();
-  });
+/** Resolves when nothing is left to do. For tests and shutdown. */
+export async function generationIdle() {
+  while (working) await working;
 }
 
-async function runGenerationOnce(storyMediaId: string) {
-  const storyMedia = await prisma.storyMedia.findUnique({ where: { id: storyMediaId } });
-  if (!storyMedia) {
-    throw new ApiError(404, "Story media not found");
-  }
-
-  const voicePath = path.join(LOCAL_DIR, path.basename(storyMedia.voiceUrl));
-  const clipPath = path.join(LOCAL_DIR, path.basename(storyMedia.clipUrl));
-
-  // Fail early on unreadable/too-short input rather than producing a
-  // broken 30-second clip.
-  let voiceDuration: number;
-  try {
-    voiceDuration = await probeDuration(voicePath);
-  } catch {
-    throw new ApiError(500, "Artifact generation failed: voice note unreadable");
-  }
-  if (voiceDuration < MIN_VOICE_SECONDS) {
-    throw new ApiError(500, "Artifact generation failed: voice note too short");
-  }
-
-  const outputKey = `${uuid()}.mp4`;
-  const outputPath = path.join(LOCAL_DIR, outputKey);
-
-  try {
-    await assembleClip(voicePath, clipPath, outputPath);
-  } catch {
-    throw new ApiError(500, "Artifact generation failed");
-  }
-
-  const generatedPageSlug = uuid();
-
-  await prisma.storyMedia.update({
-    where: { id: storyMediaId },
-    data: {
-      generatedClipUrl: `/uploads/${outputKey}`,
-      generatedPageSlug,
-    },
-  });
-
-  return {
-    generatedClipUrl: `/uploads/${outputKey}`,
-    generatedPageSlug,
-  };
+export async function stopGeneration() {
+  stopping = true;
+  queue.length = 0;
+  stopAll();
+  await generationIdle();
 }
 
-export async function generateArtifacts(
-  storyMediaId: string
-): Promise<{ generatedClipUrl: string; generatedPageSlug: string }> {
-  try {
-    return await runGenerationOnce(storyMediaId);
-  } catch (err) {
-    // Retry once on any failure, since this is a background job with no
-    // user waiting synchronously.
+async function work() {
+  while (queue.length) {
+    const id = queue.shift()!;
+    current = id;
     try {
-      return await runGenerationOnce(storyMediaId);
-    } catch (retryErr) {
-      throw new ApiError(500, "Artifact generation failed");
+      await generate(id);
+    } catch (err) {
+      console.error(`[generator] story ${id}:`, describeError(err));
+    } finally {
+      current = null;
     }
   }
 }
 
+async function generate(id: string) {
+  const story = await prisma.storyMedia.findUnique({ where: { id } });
+  if (!story) return; // deleted while waiting
+  const voice = keyFromUrl(story.voiceUrl);
+  const clip = keyFromUrl(story.clipUrl);
+  if (!(await fileExists(voice)) || !(await fileExists(clip))) return fail(id, "FILES_MISSING");
+
+  // From here the old video, if any, is no longer offered.
+  const old = story.generatedClipUrl ? [keyFromUrl(story.generatedClipUrl)] : [];
+  await prisma.$transaction(async (tx) => {
+    await markForDeletion(tx, old);
+    await tx.storyMedia.updateMany({
+      where: { id },
+      data: { generatedClipUrl: null, generationError: null, generationAttempts: { increment: 1 } },
+    });
+  });
+  await deleteFiles(old);
+
+  const output = await reserveFile(".mp4");
+  try {
+    const isPhoto = [".jpg", ".jpeg", ".png", ".webp"].includes(path.extname(clip).toLowerCase());
+    await makeVideo(pathOf(clip), isPhoto, pathOf(voice), await voiceSeconds(pathOf(voice)), pathOf(output));
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.storyMedia.updateMany({ where: { id }, data: { generatedClipUrl: urlFromKey(output) } });
+      // No row: the story was deleted meanwhile. The file stays marked for deletion.
+      if (count) await keepFiles(tx, [output]);
+    });
+  } catch (err) {
+    // A deploy stopped us. The next start continues with this story.
+    if (!stopping) {
+      console.error(`[generator] could not make the video for story ${id}:`, describeError(err));
+      await fail(id, "FAILED");
+    }
+  } finally {
+    const kept = await prisma.storyMedia.count({ where: { id, generatedClipUrl: urlFromKey(output) } });
+    if (!kept) await deleteFiles([output]);
+  }
+}
+
+async function fail(id: string, reason: GenerationError) {
+  await prisma.storyMedia.updateMany({ where: { id }, data: { generationError: reason } });
+}
+
 /**
- * Isolated, optional step for the FR-19 stretch (Amharic voice input +
- * auto-generated English captions). Deliberately not called from
- * generateArtifacts above so a captioning/TTS outage never blocks the
- * core clip.
+ * At start, and from time to time, because a story whose saving was not
+ * confirmed never reached the queue: continue with every story that has no video and no failure. A
+ * video with zero attempts was made by the first version of this app. Those
+ * can contain the GPS position of the phone, so they are made again.
  */
-export async function generateCaptions(_storyMediaId: string): Promise<string | null> {
-  // SCOPE QUESTION: no captioning/TTS provider is wired in yet — this is
-  // a stub for the "Should" priority FR-19 stretch goal, intentionally
-  // left unimplemented for the hackathon-scope build.
-  return null;
+export async function recoverGeneration() {
+  const unfinished = await prisma.storyMedia.findMany({
+    where: { generationError: null, OR: [{ generatedClipUrl: null }, { generationAttempts: 0 }] },
+    orderBy: { createdAt: "asc" },
+  });
+  for (const story of unfinished) {
+    if (story.id === current) continue;
+    if (story.generationAttempts >= MAX_ATTEMPTS) await fail(story.id, "FAILED");
+    else enqueueGeneration(story.id);
+  }
 }

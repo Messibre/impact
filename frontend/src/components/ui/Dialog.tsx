@@ -1,34 +1,50 @@
-import { ReactNode } from "react";
+import { ReactNode, useEffect, useId, useRef } from "react";
 import { X } from "lucide-react";
 
 interface DialogProps {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onClose: () => void;
   title: string;
   children: ReactNode;
 }
 
-export function Dialog({ open, onOpenChange, title, children }: DialogProps) {
-  if (!open) return null;
+/** The browser's own modal dialog: focus moves in, stays in, and returns. Escape closes it. */
+export function Dialog({ open, onClose, title, children }: DialogProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const titleId = useId();
+  const openNow = useRef(open);
+  openNow.current = open;
+  useEffect(() => {
+    const dialog = ref.current!;
+    if (open && !dialog.open) {
+      dialog.showModal();
+      // The browser would choose the first button. Then a long press of Enter
+      // opens a dialog and answers it. A field to type in may have the focus.
+      if (!dialog.querySelector("input")) heading.current!.focus();
+    }
+    if (!open && dialog.open) dialog.close();
+  }, [open]);
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-primary/30 p-4 backdrop-blur-sm"
-      onClick={() => onOpenChange(false)}
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      // Only when the person closed it. The browser also reports a close that this page asked for.
+      onClose={() => openNow.current && onClose()}
+      onClick={(e) => e.target === ref.current && onClose()}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded bg-sheet p-0 text-ink shadow-sheet backdrop:bg-ink-deep/60"
     >
-      <div
-        className="animate-rise relative w-full max-w-sm rounded-2xl border border-border bg-surface p-6 shadow-lift"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="mb-4 pr-6 text-lg font-bold tracking-tight text-foreground">{title}</h3>
-        {children}
-        <button
-          className="absolute right-4 top-4 rounded-md p-1 text-muted transition-colors hover:bg-surface-muted hover:text-foreground"
-          onClick={() => onOpenChange(false)}
-          aria-label="Close"
-        >
-          <X size={18} />
-        </button>
-      </div>
-    </div>
+      {open && (
+        <div className="p-6">
+          <h2 ref={heading} tabIndex={-1} id={titleId} className="mb-3 pr-10 text-heading">
+            {title}
+          </h2>
+          {children}
+          <button type="button" onClick={onClose} aria-label="Close" className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded hover:bg-desk">
+            <X size={20} aria-hidden />
+          </button>
+        </div>
+      )}
+    </dialog>
   );
 }

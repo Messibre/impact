@@ -1,142 +1,167 @@
-import { useParams } from "react-router-dom";
-import { Users, Clapperboard, ShieldCheck } from "lucide-react";
-import { useStory } from "../../hooks/useStory";
-import { resolveMediaUrl } from "../../lib/axios";
-import { VideoPlayer } from "../../components/common/VideoPlayer";
-import { CertificatePanel } from "../../components/common/CertificatePanel";
-import { ShareButton } from "../../components/common/ShareButton";
-import { Card, CardContent } from "../../components/ui/Card";
+import type { ReactNode } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ShareButton } from "../../components/common/CopyButton";
+import { PageShell } from "../../components/common/PageShell";
+import { isBad, useCheck } from "../../components/story/check";
+import { FounderPart } from "../../components/story/FounderPart";
+import { ProofLine } from "../../components/story/ProofLine";
+import { ProofPanel } from "../../components/story/ProofPanel";
+import { TechnicalDetails } from "../../components/story/TechnicalDetails";
+import { BadCertificate, Differences } from "../../components/story/Warnings";
+import { WhyBelieve } from "../../components/story/WhyBelieve";
+import { WorkshopPhoto } from "../../components/story/WorkshopPhoto";
+import { Button, buttonClass } from "../../components/ui/Button";
+import { Waiting } from "../../components/ui/Waiting";
+import { StoryView, useStory } from "../../hooks/useStory";
+import { toFailure } from "../../lib/api";
+import { isCertificateId } from "../../lib/certificateId";
+
+// The same for every story: a tab title can be seen by others and stays in the history.
+const TITLE = "Story and certificate | Proof of Impact";
 
 export default function StoryPage() {
-  const { certificateId } = useParams<{ certificateId: string }>();
-  const { data, isLoading, isError, error } = useStory(certificateId ?? "");
-
-  if (isLoading) {
+  const id = useParams().certificateId?.toLowerCase();
+  if (!isCertificateId(id)) {
     return (
-      <PageShell>
-        <div className="animate-pulse space-y-4">
-          <div className="h-8 w-48 rounded-lg bg-primary-soft" />
-          <div className="aspect-video rounded-2xl bg-primary-soft" />
-          <div className="h-24 rounded-2xl bg-primary-soft" />
-        </div>
+      <Message title="This link is not complete">
+        <p>A part of the link is missing or wrong. Scan the QR code again, or ask for the whole link.</p>
+        <Home />
+      </Message>
+    );
+  }
+  return <Story key={id} id={id} />;
+}
+
+function Story({ id }: { id: string }) {
+  const { data, error, isPending, isPaused, refetch, stillWaiting } = useStory(id);
+  if (data) {
+    return (
+      <PageShell title={TITLE}>
+        <Loaded id={id} view={data} stillWaiting={stillWaiting} />
       </PageShell>
     );
   }
+  if (isPending && !isPaused) return <Loading />;
 
-  if (isError || !data) {
-    const status = (error as { response?: { status?: number } })?.response?.status;
-    return (
-      <PageShell>
-        <Card>
-          <CardContent className="py-12 text-center text-muted">
-            {status === 404 ? "We couldn't find that certificate." : "Something went wrong loading this story."}
-          </CardContent>
-        </Card>
-      </PageShell>
+  const failure = toFailure(error);
+  if (failure.status === 404) {
+    const certificateId = (failure.data as { certificateId?: string } | null)?.certificateId;
+    return certificateId ? (
+      <Message title="This is a different number">
+        <p>
+          Every certificate also has a transaction number. It looks the same, and your link has that one. We found the page that belongs to
+          it.
+        </p>
+        <Link to={`/story/${certificateId}`} className={buttonClass("primary", "lg")}>
+          Open the certificate
+        </Link>
+      </Message>
+    ) : (
+      <Message title="We do not know this certificate">
+        <p>There is no certificate with this number on this website. Scan the QR code again, or ask for the whole link.</p>
+        <Home />
+      </Message>
     );
   }
-
-  const { certificate, story, storyStatus } = data;
-  const shareUrl = window.location.href;
-
   return (
-    <PageShell>
-      <header className="animate-rise mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
-            <ShieldCheck size={13} />
-            Impact verified on-chain
+    <Message title="The story could not be loaded">
+      <p role="alert">{isPaused ? "You are offline. The story loads by itself when the internet is back." : failure.message}</p>
+      <p>This says nothing about the certificate.</p>
+      <Button size="lg" onClick={() => refetch()}>
+        Try again
+      </Button>
+    </Message>
+  );
+}
+
+function Loaded({ id, view, stillWaiting }: { id: string; view: StoryView; stillWaiting: boolean }) {
+  const { certificate, story } = view;
+  const check = useCheck(certificate);
+  const issuer = certificate.issuerName ?? "the organisation that runs this page";
+  return (
+    <Layout
+      top={
+        <>
+          <BadCertificate check={check} issuer={issuer} />
+          <Differences proof={check.proof} certificate={certificate} />
+          {!story.milestoneText && <h1 className="mb-4 text-title lg:mb-6">A milestone certificate for {check.facts.region}</h1>}
+        </>
+      }
+      line={!isBad(check.state) && <ProofLine id={id} check={check} issuer={issuer} />}
+      story={
+        <>
+          <FounderPart view={view} stillWaiting={stillWaiting} />
+          <div className="mt-4 [overflow-wrap:anywhere]">
+            <ShareButton url={`${window.location.origin}/story/${id}`} label="Share this page" />
           </div>
-          <h1 className="text-balance text-3xl font-extrabold tracking-tight text-foreground">
-            {certificate.sdgIndicator} milestone
-          </h1>
-          <p className="mt-1 text-muted">{certificate.region}</p>
+        </>
+      }
+      record={<ProofPanel certificate={certificate} check={check} />}
+      more={
+        <>
+          <WhyBelieve id={id} state={check.state} />
+          <WorkshopPhoto url={certificate.certificateImageUrl} check={check} />
+          <TechnicalDetails id={id} check={check} />
+        </>
+      }
+    />
+  );
+}
+
+/** Empty paper and an empty stage in the places where the page will stand. */
+function Loading() {
+  return (
+    <PageShell title={TITLE}>
+      <h1 className="sr-only">Story and certificate</h1>
+      <Layout
+        line={<div className="h-[7.1rem] bg-sheet shadow-sheet lg:hidden" />}
+        story={
+          <div className="stage flex min-h-[56svh] flex-col justify-center px-5 shadow-sheet sm:min-h-[70svh] sm:px-8">
+            <Waiting>Loading the story</Waiting>
+          </div>
+        }
+        record={<div className="h-[29rem] bg-sheet shadow-sheet" />}
+      />
+    </PageShell>
+  );
+}
+
+/**
+ * Phone: proof line, story, certificate, reasons. Desktop: the certificate stays
+ * beside the story and the reasons while the reader scrolls.
+ */
+function Layout({ top, line, story, record, more }: Record<"story" | "record", ReactNode> & Partial<Record<"top" | "line" | "more", ReactNode>>) {
+  return (
+    <div className="mx-auto max-w-page px-4 pt-1 sm:px-6 lg:pt-4">
+      {top}
+      <div className="grid gap-y-8 lg:grid-cols-[minmax(0,1fr)_25rem] lg:grid-rows-[auto_1fr] lg:gap-x-8 lg:gap-y-12">
+        <div className="min-w-0">
+          {line && <div className="mb-3 lg:mb-0">{line}</div>}
+          {story}
         </div>
-        <ShareButton url={shareUrl} label="Share this story" />
-      </header>
-
-      <div className="grid gap-6 md:grid-cols-3">
-        <div className="animate-rise space-y-4 md:col-span-2">
-          {storyStatus === "not_started" && (
-            <Card>
-              <CardContent className="py-14 text-center text-muted">Story coming soon.</CardContent>
-            </Card>
-          )}
-
-          {storyStatus === "generating" && (
-            <Card>
-              <CardContent className="flex flex-col items-center gap-3 py-14 text-muted">
-                <div className="h-7 w-7 animate-spin rounded-full border-2 border-border border-t-primary" />
-                Generating the story clip…
-              </CardContent>
-            </Card>
-          )}
-
-          {storyStatus === "ready" && story.generatedClipUrl && (
-            <div className="overflow-hidden rounded-2xl shadow-card">
-              <VideoPlayer src={resolveMediaUrl(story.generatedClipUrl)!} />
-            </div>
-          )}
-
-          {storyStatus === "ready" && !story.generatedClipUrl && (
-            <Card>
-              <CardContent className="flex items-center gap-2 py-6 text-muted">
-                <Clapperboard size={16} />
-                This milestone's story clip isn't publicly available right now.
-              </CardContent>
-            </Card>
-          )}
-
-          {story.milestoneText && (
-            <Card>
-              <CardContent className="py-5 text-pretty text-lg font-medium leading-relaxed text-foreground">
-                {story.milestoneText}
-              </CardContent>
-            </Card>
-          )}
-
-          {story.visiblePeople.length > 0 && (
-            <Card>
-              <CardContent className="py-5">
-                <h2 className="mb-3 flex items-center gap-2 text-sm font-bold uppercase tracking-wide text-muted">
-                  <Users size={15} />
-                  People featured
-                </h2>
-                <ul className="space-y-2">
-                  {story.visiblePeople.map((p, i) => (
-                    <li
-                      key={i}
-                      className="flex items-center gap-3 rounded-xl bg-surface-muted px-3 py-2 text-sm"
-                    >
-                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-bold text-foreground">
-                        {p.name.slice(0, 1).toUpperCase()}
-                      </span>
-                      <span className="font-semibold text-foreground">{p.name}</span>
-                      {p.role && <span className="text-muted">· {p.role}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-          )}
+        <div id="certificate" tabIndex={-1} className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+          {/* Not on low windows, where its lower part would stay out of sight. */}
+          <div className="top-6 lg:[@media(min-height:50rem)]:sticky">{record}</div>
         </div>
+        {more && <div className="min-w-0 space-y-10">{more}</div>}
+      </div>
+    </div>
+  );
+}
 
-        <div className="animate-rise">
-          <CertificatePanel
-            region={certificate.region}
-            milestoneDate={certificate.milestoneDate}
-            sdgIndicator={certificate.sdgIndicator}
-            coverageAmount={certificate.coverageAmount}
-            txHash={certificate.txHash}
-            chainNetwork={certificate.chainNetwork}
-            certificateImageUrl={certificate.certificateImageUrl}
-          />
-        </div>
+function Message({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <PageShell title={`${title} | Proof of Impact`}>
+      <div className="mx-auto max-w-page px-4 py-12 sm:px-6 sm:py-20">
+        <h1 className="text-display">{title}</h1>
+        <div className="mt-4 max-w-text space-y-4 text-lg">{children}</div>
       </div>
     </PageShell>
   );
 }
 
-function PageShell({ children }: { children: React.ReactNode }) {
-  return <div className="mx-auto max-w-4xl px-4 py-10 sm:py-14">{children}</div>;
-}
+const Home = () => (
+  <Link to="/" className={buttonClass("primary", "lg")}>
+    Go to the start page
+  </Link>
+);

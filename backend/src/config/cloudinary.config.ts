@@ -1,13 +1,12 @@
-import "dotenv/config";
 import { v2 as cloudinary } from "cloudinary";
+import { env } from "./env";
 
 // Central place for Cloudinary config. Only image.service.ts should import
-// this — same one-file-per-external-service rule that chain.service.ts /
-// eas.config.ts follow for the blockchain.
+// this, the same rule that chain.service.ts and eas.config.ts follow.
 cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME as string,
-  api_key: process.env.CLOUDINARY_API_KEY as string,
-  api_secret: process.env.CLOUDINARY_API_SECRET as string,
+  cloud_name: env.CLOUDINARY_CLOUD_NAME,
+  api_key: env.CLOUDINARY_API_KEY,
+  api_secret: env.CLOUDINARY_API_SECRET,
   secure: true,
 });
 

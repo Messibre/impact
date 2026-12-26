@@ -1,74 +1,42 @@
-import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { Lock } from "lucide-react";
-import { useFounderLogin } from "../../hooks/useFounderLogin";
-import { Card, CardContent } from "../../components/ui/Card";
-import { Input } from "../../components/ui/Input";
-import { Button } from "../../components/ui/Button";
-import { Alert } from "../../components/ui/Alert";
+import { Link, Navigate, useParams } from "react-router-dom";
+import { PageShell } from "../../components/common/PageShell";
+import { PasswordForm } from "../../components/founder/PasswordForm";
+import { useSession } from "../../lib/session";
+import { isCertificateId } from "../../lib/certificateId";
+import NotFoundPage from "../NotFoundPage";
 
 export default function FounderLoginPage() {
-  const { certificateId } = useParams<{ certificateId: string }>();
-  const [password, setPassword] = useState("");
-  const navigate = useNavigate();
-  const login = useFounderLogin();
+  const { certificateId } = useParams();
+  if (!isCertificateId(certificateId)) return <NotFoundPage />;
+  return <Login id={certificateId.toLowerCase()} />;
+}
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!certificateId) return;
-    login.mutate(
-      { certificateId, password },
-      {
-        onSuccess: () => navigate(`/upload/${certificateId}/dashboard`),
-      }
-    );
-  };
-
-  const errorStatus = (login.error as { response?: { status?: number } })?.response?.status;
-  const errorMessage =
-    errorStatus === 401
-      ? "Invalid credentials"
-      : errorStatus === 429
-      ? "Too many attempts, try again later"
-      : login.isError
-      ? "Something went wrong. Please try again."
-      : null;
-
+function Login({ id }: { id: string }) {
+  if (useSession(id) === "active") return <Navigate to={`/upload/${id}/dashboard`} replace />;
   return (
-    <div className="mx-auto flex min-h-screen max-w-sm items-center px-4">
-      <Card className="animate-rise w-full">
-        <CardContent className="pt-6">
-          <div className="mb-6 flex flex-col items-center text-center">
-            <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-soft">
-              <Lock size={20} />
-            </div>
-            <h1 className="text-xl font-extrabold tracking-tight text-foreground">Founder login</h1>
-            <p className="mt-1 text-sm text-muted">Enter your one-time password to manage this story.</p>
-          </div>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="mb-1.5 block text-sm font-semibold text-foreground">Certificate ID</label>
-              <Input value={certificateId ?? ""} readOnly className="bg-surface-muted text-muted" />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-semibold text-foreground">Password</label>
-              <Input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-            {errorMessage && <Alert variant="destructive">{errorMessage}</Alert>}
-            <Button type="submit" size="lg" className="w-full" disabled={login.isPending}>
-              {login.isPending ? "Signing in…" : "Sign in"}
-            </Button>
-            <p className="text-center text-xs text-muted">
-              Don't have your password? Contact your program coordinator.
+    <PageShell title="Log in | Proof of Impact">
+      <div className="mx-auto grid max-w-page gap-8 px-4 pt-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:gap-20 lg:pt-16">
+        <div className="max-w-text">
+          <h1 className="text-display">Tell the story of your workshop</h1>
+          <p className="mt-4 text-lg">
+            Log in to add your voice, a clip or photo, and one sentence. You choose who is public and who is private. You can come back later to
+            change a choice or to delete your story.
+          </p>
+        </div>
+        <div className="space-y-8 lg:pt-2">
+          <PasswordForm certificateId={id} />
+          <div className="border-t border-hair pt-5">
+            <h2 className="text-heading">No password?</h2>
+            <p className="mt-1">Ask the organisation that sent you this link. They can make a new password for you.</p>
+            <p className="mt-3 text-base text-ink-soft">
+              This login is for one certificate. Its number ends in {id.slice(-6)}.{" "}
+              <Link to={`/story/${id}`} className="link inline-block py-1">
+                See its public page
+              </Link>
             </p>
-          </form>
-        </CardContent>
-      </Card>
-    </div>
+          </div>
+        </div>
+      </div>
+    </PageShell>
   );
 }

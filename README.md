@@ -1,320 +1,171 @@
 # Proof of Impact
 
-**Verifiable impact certificates that people can see — without exposing the people in them.**
+A certificate for a real milestone, with a human story behind it.
 
-Proof of Impact lets an organization issue tamper-proof, on-chain certificates for real-world milestones (workshops, training, community programs), attach a human story (a voice note or short video) to each one, and share a public verification page — while giving the people featured in those stories full, revocable control over whether they appear publicly.
+An organisation records a milestone, such as a finished workshop, as a certificate in a public record. The founder of the workshop adds a voice message, a clip or photo, and one sentence. Anyone with the link or QR code can read the story and check the record. Every person in the story is marked public or private.
 
-The result is a page a donor can scan, read, and trust: the milestone is cryptographically attested on Ethereum (Sepolia), the media is real, and every visible face or name is there by explicit consent.
+The record is kept on **Sepolia, a test network of Ethereum**. Test money has no value, and nobody guarantees how long the network runs.
 
----
+| | |
+| --- | --- |
+| ![Start page with an invented example](docs/screenshots/home.png) | ![Public page of a certificate with a hidden video](docs/screenshots/story.png) |
+| ![The admin checks everything before issuing](docs/screenshots/admin-check.png) | ![Hand-over with an invented password](docs/screenshots/admin-handoff.png) |
+| ![The founder records a voice message](docs/screenshots/founder-voice.png) | ![The founder chooses who is public](docs/screenshots/founder-consent.png) |
 
-## Screenshots
+All names, certificates, passwords and codes in these pictures are invented.
 
-### Landing page
+## What the certificate proves, and what it does not
 
-The public entry point. Visitors can paste a certificate ID or story link to verify any milestone, and see how the on-chain, privacy-first model works.
+| It proves | It does not prove |
+| --- | --- |
+| Which wallet wrote the record, and when | That the milestone really happened |
+| That region, date, goal and coverage were not changed afterwards | That the video or the sentence is true |
+| That the fingerprint of the workshop photo in our notes is the recorded one | Who is standing behind the wallet, or that nobody swapped the picture itself |
+| Whether the issuer has revoked it | |
 
-![Landing / home page](docs/screenshots/home.png)
-
-### Public verification page (donor-facing)
-
-The page a donor lands on after scanning the QR code: the human story (voice/video), its caption, and a cryptographic "Verified on-chain" panel with the blurred workshop photo, milestone metadata, and a link to the live Sepolia attestation.
-
-![Public verification / story page](docs/screenshots/story.png)
-
-### On-chain attestation (EAS, Sepolia)
-
-Every certificate is a real [Ethereum Attestation Service](https://attest.org) attestation on Sepolia — independently verifiable on the public explorer. The decoded data carries the region, milestone date, SDG indicator, coverage, and the media/image hashes; no personal data is ever written on-chain.
-
-![EAS on-chain attestation on Sepolia](docs/screenshots/onchain-attestation.png)
-
-### Admin — issue a certificate
-
-The operator console for minting a new on-chain certificate. The optional workshop photo is blurred automatically before storage so no recognizable face is ever kept.
-
-![Admin issue certificate form](docs/screenshots/admin-issue.png)
-
-### Admin — hand off to the founder
-
-After issuing, the operator gets a private upload link and a one-time password to send to the founder (copied together with one button), plus a separate QR code that donors scan to view the verified story.
-
-![Admin certificate hand-off panel](docs/screenshots/admin-handoff.png)
-
-### Founder — upload a story
-
-The per-certificate, password-protected workspace where a founder records or uploads a voice note and clip, adds a milestone line, and tags the people featured — setting each person's public/private consent.
-
-![Founder story upload page](docs/screenshots/founder-upload.png)
-
----
-
-## Table of contents
-
-- [Screenshots](#screenshots)
-- [The problem](#the-problem)
-- [How it works](#how-it-works)
-- [Roles](#roles)
-- [Architecture](#architecture)
-- [Tech stack](#tech-stack)
-- [Data model](#data-model)
-- [The on-chain / off-chain firewall](#the-on-chain--off-chain-firewall)
-- [Consent model](#consent-model)
-- [API reference](#api-reference)
-- [Project structure](#project-structure)
-- [Environment variables](#environment-variables)
-- [Local development](#local-development)
-- [Deployment](#deployment)
-- [Design system](#design-system)
-
----
-
-## The problem
-
-Impact reporting forces a bad trade-off. Numbers alone ("we trained 500 people") are easy to fabricate and impossible to feel. Real stories — a voice, a face, a name — are trustworthy and moving, but publishing them exposes vulnerable people to risk without meaningful consent, and the underlying claim still isn't verifiable.
-
-Proof of Impact separates the two concerns:
-
-- **The claim is made verifiable** by anchoring it as an [Ethereum Attestation Service](https://attest.org) (EAS) attestation on-chain — anyone can independently confirm it on a public explorer.
-- **The human story is made safe** by keeping all media off-chain and gating every person behind explicit, revocable consent. Only the *hash* of the media is mirrored on-chain, never the media itself.
-
----
+The voice, the clip, the sentence and the names are **not** in the public record, and neither is a fingerprint of them. The certificate exists before the story does, so its `mediaHash` field is empty.
 
 ## How it works
 
-1. **Issue.** An administrator issues a certificate for a milestone (region, SDG indicator, milestone date, optional coverage amount, and an optional blurred workshop photo). The backend writes an EAS attestation to Sepolia and stores off-chain metadata in PostgreSQL. The attestation UID becomes the certificate's permanent ID.
-2. **Hand off.** The admin receives a **founder upload link + one-time password** (to give to the workshop founder) and a separate **donor QR code** that points to the public verification page.
-3. **Add the story.** The founder logs in with the password and uploads a voice note or short clip, adds the people involved, and sets each person's consent to public or private.
-4. **Verify & share.** Anyone with the link or QR code opens the public story page: the on-chain attestation is displayed and independently verifiable, alongside the story media and **only the people who consented to appear**.
-5. **Revoke anytime.** From the founder dashboard, consent can be toggled per person; the public page reflects the change on the next load, with no trace of anyone who was removed.
+1. **Issue.** The admin enters region, goal, date and, if wanted, coverage and a workshop photo. The server blurs the photo before it stores it. The original is not kept. The server writes the record and waits for two confirmations.
+2. **Hand over.** The admin gets a link and a password for the founder, and a QR code for donors. The password is shown once and stays valid until the admin makes a new one.
+3. **Tell the story.** The founder adds a voice message (3 to 30 seconds), a clip or a photo, one sentence, and the people who can be seen or heard. The founder asks each person and chooses public or private for them. There is no default.
+4. **Check.** Visitors see the story and a check of the public record that is at most 30 seconds old.
+5. **Change.** The founder can change a choice or delete the story at any time.
 
----
+### States of a certificate
 
-## Roles
+| State | Meaning |
+| --- | --- |
+| Verified | The record exists, uses our format, was signed by our wallet and is not revoked |
+| Revoked | The issuer took it back |
+| Not found | The public record does not know it |
+| Not ours | Somebody else wrote this record, or it has another format |
+| Could not check | The network did not answer. This says nothing about the certificate |
 
-| Role | Authenticates with | Can |
-|------|-------------------|-----|
-| **Admin** | A shared `ADMIN_TOKEN` (bearer) | Issue certificates and write attestations on-chain |
-| **Founder** | A per-certificate password → JWT | Upload a story, manage people, toggle consent, delete a story |
-| **Donor / public** | Nothing (public read) | View a verified story page with consent-filtered people |
+Visitors see the values from the public record. If the server's own notes differ, the page warns.
 
----
+## Privacy rules
 
-## Architecture
+- If one person is private, the video can be watched only with the founder's login. The server checks this on every request for the video.
+- A private person's name is never sent to visitors. The sentence is hidden too when it names a private person, or when everybody is private. A role that names a private person is left out.
+- The search for names is a help, not a guarantee. It knows endings, accents and hidden characters, but no nicknames and no other spellings. It does not look into the names of other people, such as "Mother of Lina". The founder must read the check page.
+- The original voice and clip are never public. They have no address.
+- Faces in the video are **not** blurred. Only the workshop photo is, so strongly that faces are hard to recognise. If one face fills the photo, somebody who knows the person could still guess.
+- Deleting a story deletes its files. If a file cannot be deleted, the server keeps trying.
+- A video somebody already saved or recorded cannot be taken back.
+- The API gives visitors the same answer for a hidden and a failed video. If the sentence is missing too, a visitor can guess that somebody is private.
 
-Proof of Impact is a two-part application deployed as two independent services:
+## Design of the code
 
-```
-                          ┌─────────────────────────────┐
-                          │        Ethereum (Sepolia)     │
-                          │   EAS attestation + registry  │
-                          └──────────────▲──────────────┘
-                                         │ chain.service.ts (sole gateway)
-                                         │
-┌──────────────┐   HTTPS/JSON   ┌────────┴─────────┐   SQL   ┌──────────────┐
-│  React SPA   │◀──────────────▶│  Express / TS API │◀───────▶│  PostgreSQL   │
-│ (Vite, Vercel)│   /api/v1     │      (Render)     │  Prisma │ proof_of_impact│
-└──────────────┘                └────────┬─────────┘         └──────────────┘
-                                         │
-                                  ┌──────┴───────┐
-                                  │  Cloudinary   │  blurred certificate images
-                                  │  local/disk   │  story media (voice / clip)
-                                  └──────────────┘
-```
-
-- The **frontend** is a static single-page app. In production it talks to the backend over an absolute API URL (`VITE_API_BASE_URL`); in local dev Vite proxies `/api` and `/uploads` to the backend.
-- The **backend** is a long-running Express server (not serverless — it holds a persistent process and file handles), which is why it is deployed to a persistent host such as Render rather than to a serverless function.
-- **All blockchain access is funnelled through a single module** (`chain.service.ts`) so the on-chain/off-chain boundary is enforceable by inspection, not convention.
-
----
-
-## Tech stack
-
-**Backend**
-- Node.js + TypeScript, Express
-- Prisma ORM against PostgreSQL (multi-schema, pinned to a dedicated `proof_of_impact` schema)
-- Ethereum Attestation Service SDK + `ethers` for on-chain attestations on Sepolia
-- Cloudinary for blurred certificate images; local disk (or a mounted volume) for story media
-- Zod for request validation, JWT for founder sessions, bcrypt-hashed founder passwords
-- `fluent-ffmpeg` for the media generation pipeline
-
-**Frontend**
-- React + TypeScript, Vite
-- React Router (client-side routing with SPA rewrite)
-- Tailwind CSS design system with the Inter typeface and `lucide-react` icons
-- SWR-style hooks over a shared Axios client
-- `qrcode.react` for donor QR codes
-
----
-
-## Data model
-
-All tables live in a dedicated `proof_of_impact` PostgreSQL schema so the app never touches unrelated data in the database's `public` schema.
-
-- **Founder** — a workshop owner. Holds a bcrypt `passwordHash` and owns many certificates.
-- **Certificate** — one issued milestone. Its `id` **is** the EAS attestation UID (set explicitly at creation, never DB-generated). Stores `sdgIndicator`, `milestoneDate`, optional `coverageAmount`, `txHash`, `chainNetwork`, plus off-chain `certificateImageUrl` (Cloudinary) and its `imageHash` (mirrored on-chain).
-- **StoryMedia** — the story attached to a certificate: `voiceUrl`, `clipUrl`, `milestoneText`, and an optional generated clip/page. One per certificate.
-- **Person** — someone featured in a story. `consentPublic` is a required boolean **with no default** — it must be set explicitly on every insert, enforced again in Zod and in the service layer. Deleting a story cascades to its people.
-
----
-
-## The on-chain / off-chain firewall
-
-This is the central design guarantee of the project:
-
-- **`backend/src/services/chain.service.ts` is the only file permitted to talk to the blockchain.** The on-chain read needed to assemble a public story view is deliberately split into its own module (`storyView.service.ts`), so `story.service.ts` (which purges media) has zero blockchain imports. The boundary is verifiable by grepping imports.
-- **No personal media ever goes on-chain.** The attestation carries only structured milestone fields and content *hashes* (`mediaHash`, `imageHash`). The media itself lives on Cloudinary / disk and is fully deletable off-chain.
-- **EAS config is centralized and self-healing.** `eas.config.ts` resolves the EAS contract and schema-registry addresses from env vars, and falls back to the canonical Sepolia deployment addresses (with a loud warning) if an env value is missing or malformed — so a truncated address can't silently attest against the wrong contract.
-
-The registered EAS schema is:
+- `backend/src/services/chain.service.ts` is the only file that talks to the blockchain. The story services never import it. A test checks this.
+- `consentPublic` has no default value, in the database and in the forms.
+- An issue is saved before anything is sent, together with the signed transaction. After a timeout the server looks up what happened to exactly this transaction. It never signs a second one before it knows.
+- The founder pages work without the blockchain.
 
 ```
-string region, uint256 milestoneDate, string sdgIndicator, uint256 coverageAmount, bytes32 mediaHash, bytes32 imageHash
+backend/   Express, TypeScript, Prisma, PostgreSQL, ethers, Cloudinary, ffmpeg
+frontend/  React, Vite, TanStack Query, React Router, Tailwind CSS
+data/      Product specification
 ```
 
-Changing any field means a **new immutable schema** — re-register with `npm run eas:register-schema` and set the new `EAS_SCHEMA_UID`.
+## Run it on your computer
 
----
-
-## Consent model
-
-- `Person.consentPublic` has **no default** anywhere in the stack (database, validation, or UI). A missing value is a validation error, so no one is ever public by accident.
-- The **public** story endpoint (`GET /story/:id`) filters people fresh on every request and returns **only** those currently set to public — with no hint that anyone else exists.
-- A separate **founder-scoped** endpoint (`GET /certificates/:id/people`) returns the full roster including private people, so the dashboard can toggle consent in either direction. This is why revocation is fully reversible: the founder always sees everyone, the public only ever sees consenters.
-
----
-
-## API reference
-
-Base path: `/api/v1`
-
-| Method | Endpoint | Auth | Purpose |
-|--------|----------|------|---------|
-| `POST` | `/admin/certificates` | Admin token | Issue a certificate (optional `image` multipart field), write the EAS attestation, return the founder link + one-time password + donor QR URL |
-| `POST` | `/auth/founder-login` | — | Exchange a certificate password for a founder JWT |
-| `POST` | `/certificates/:id/story` | Founder JWT | Upload a story (`voice` + `clip` multipart fields), people, and per-person consent |
-| `GET` | `/story/:id` | — (public) | Fetch the consent-filtered public story + on-chain verification data |
-| `GET` | `/certificates/:id/people` | Founder JWT | Fetch the full roster (including private) for consent management |
-| `PATCH` | `/certificates/:id/consent` | Founder JWT | Update per-person consent |
-| `DELETE` | `/certificates/:id/story` | Founder JWT | Delete a story and purge its off-chain media |
-
-Uploads are handled with `multer` in-memory: 15 MB limit for certificate images, 50 MB for story media.
-
----
-
-## Project structure
-
-```
-.
-├── backend/                     # Express + TypeScript API (deploy to a persistent host)
-│   ├── prisma/schema.prisma     # multi-schema Postgres data model
-│   ├── scripts/registerSchema.ts# one-time EAS schema registration
-│   └── src/
-│       ├── app.ts               # Express app (exports the app instance)
-│       ├── server.ts            # entrypoint — app.listen(PORT)
-│       ├── config/              # cloudinary + EAS/Sepolia config
-│       ├── controllers/         # admin, auth, consent, story
-│       ├── middlewares/         # admin auth, founder auth, error handler
-│       ├── routes/              # /admin, /auth, /consent, /story
-│       ├── schemas/             # Zod request validation
-│       ├── services/            # chain (sole chain gateway), story, storyView,
-│       │                        #   image, storage, generator, auth
-│       └── utils/               # ApiError, ApiResponse, asyncHandler, jwt, prisma
-│
-└── frontend/                    # React + Vite SPA (deploy to Vercel)
-    ├── vercel.json              # SPA rewrite so deep links / QR scans resolve
-    └── src/
-        ├── main.tsx             # routes
-        ├── pages/               # home, admin/issue, founder/login, founder/dashboard, story
-        ├── components/ui/       # Button, Card, Input, Alert, Badge, Switch, Dialog, Tabs
-        ├── components/common/   # CertificatePanel, ShareButton, QRCodeDisplay,
-        │                        #   VideoPlayer, recorders, PersonConsentRow
-        ├── hooks/               # data hooks (story, login, upload, consent, ...)
-        └── lib/                 # axios client + media URL resolver, founder token
-```
-
----
-
-## Environment variables
-
-**Backend**
-
-| Variable | Description |
-|----------|-------------|
-| `DATABASE_URL` | PostgreSQL connection string |
-| `PORT` | Port the server listens on |
-| `SEPOLIA_RPC_URL` | Sepolia JSON-RPC endpoint (e.g. Alchemy / Infura) |
-| `SIGNER_PRIVATE_KEY` | Private key of a funded Sepolia wallet that signs attestations |
-| `EAS_SCHEMA_UID` | UID of the registered EAS schema |
-| `EAS_CONTRACT_ADDRESS` | EAS contract (falls back to canonical Sepolia address if unset/invalid) |
-| `EAS_SCHEMA_REGISTRY_ADDRESS` | Schema registry (same fallback behavior) |
-| `ADMIN_TOKEN` | Shared bearer token authorizing certificate issuance |
-| `JWT_SECRET` / `JWT_EXPIRES_IN_SECONDS` | Founder session signing + lifetime |
-| `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` | Certificate image hosting |
-| `STORAGE_LOCAL_DIR` | Directory for story media (see the deployment note on persistence) |
-| `PUBLIC_APP_BASE_URL` | Public frontend base URL used to build QR / share links |
-
-**Frontend**
-
-| Variable | Description |
-|----------|-------------|
-| `VITE_API_BASE_URL` | Absolute backend API URL (e.g. `https://your-backend.onrender.com/api/v1`). Falls back to a relative `/api/v1` for local one-domain dev. |
-
----
-
-## Local development
-
-**Prerequisites:** Node.js, a PostgreSQL instance, `ffmpeg` on your `PATH`, a Sepolia RPC URL, and a funded Sepolia wallet.
-
-**Backend**
+You need Node 22, PostgreSQL and ffmpeg.
 
 ```bash
 cd backend
-cp .env.example .env            # fill in the variables above
-npm install
-npx prisma migrate dev --name init
-npm run eas:register-schema     # one-time; paste the printed UID into EAS_SCHEMA_UID
+npm ci
+cp .env.example .env
+npx prisma migrate deploy
 npm run dev
 ```
-
-**Frontend**
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-In dev, Vite proxies `/api` and `/uploads` to the backend, so no frontend env file is needed for a single-machine setup.
+The website opens on http://localhost:5173. The admin page is `/admin/issue`.
 
----
+To work without the real network and without Cloudinary, start the local stand-ins with `npm run dev:fakes` in `backend`. The command prints the settings to use in `.env`.
+
+### Tests
+
+```bash
+cd backend && npm run typecheck && npm test
+```
+
+```bash
+cd frontend && npm run typecheck && npm test && npm run build:local
+```
+
+The backend tests need a local PostgreSQL. They create their own databases and refuse any address that is not local or whose name does not contain "test". Set `TEST_DATABASE_URL` if yours differs from the default. The tests never use the real network or Cloudinary.
+
+`npm run build` in `frontend` reads `.env.production`, which points to the **live** server. Use `npm run build:local` for local checks.
+
+## Settings
+
+`backend/.env.example` and `frontend/.env.example` explain every setting. The server checks its settings at start and names what is missing.
+
+The address of the website for search engines and link previews is `VITE_SITE_URL` in `frontend/.env.production`. If you move the website, change it there.
+
+`npm run eas:register-schema` registers the record format once and prints `EAS_SCHEMA_UID`. Do not change the format afterwards. Existing certificates depend on it.
+
+## API
+
+All paths start with `/api/v1`. Every answer has the form `{ statusCode, success, message, data }`.
+
+| Who | Request | What |
+| --- | --- | --- |
+| Everyone | `GET /story/:id` | Certificate and the public part of the story |
+| Everyone | `GET /story/:id/proof` | Check of the public record, at most 30 seconds old |
+| Everyone | `GET /story/:id/clip` | The video, only while everybody in it is public |
+| Founder | `POST /auth/founder-login` | Certificate ID and password for a login of one hour |
+| Founder | `GET POST DELETE /certificates/:id/story` | Read, add, delete the story |
+| Founder | `GET /certificates/:id/story/clip` | Private preview |
+| Founder | `POST /certificates/:id/story/video` | Make a failed video again |
+| Founder | `PATCH /certificates/:id/consent` | Change who is public |
+| Admin | `GET /admin/overview` | Unfinished issues and issued certificates |
+| Admin | `POST /admin/certificates` | Issue. The same `issueId` never issues twice |
+| Admin | `POST /admin/issues/:issueId/check` | Ask how far an issue is |
+| Admin | `POST /admin/certificates/:id/password` | New founder password. Ends old logins |
+
+## Search engines and link previews
+
+The build writes three pages. `index.html` is the start page with its full text. `app.html` is an empty page for `/story`, `/upload` and `/admin`. It says "noindex" and has one general preview, the same for every link, so no name, face or story reaches a search engine or a chat preview. `404.html` answers unknown addresses. `frontend/src/prerender.tsx` decides what stands in them.
+
+The preview picture and the icons are made with `node scripts/pictures.mjs` in `frontend`. That script needs Playwright, which is not installed with the project.
 
 ## Deployment
 
-The two services deploy independently.
+The backend runs on Render, the frontend on Vercel. Release both together, backend first.
 
-### Backend → a persistent host (e.g. Render)
+**Backend** (root directory `backend`): build `npm ci && npm run build`, start `npm start`. ffmpeg must be installed. `STORAGE_LOCAL_DIR` must be on a persistent disk, or stories are lost with every deploy.
 
-The backend is a long-running Express server, so it needs a persistent runtime — **not** a serverless function.
+Set `TRUST_PROXY_HOPS` to the number of proxies in front of the server. With 0 behind a proxy, all visitors share one login limit, and a stranger can block every founder and the admin. After the release open `/admin/issue`. Under the list stands the address the server sees. It must be your own internet address. If not, raise or lower the number.
 
-- **Build command:** `npm install && npm run build`
-  (runs `prisma generate` then compiles TypeScript with the project's pinned compiler)
-- **Start command:** `npm start` → `node dist/src/server.js`
-- Set **all backend environment variables** on the service.
-- Do **not** set `NODE_ENV=production` at build time, or `npm install` will skip the dev dependencies (TypeScript, Prisma CLI, types) the build needs.
+**Frontend** (root directory `frontend`): build `npm run build`, output `dist`. `vercel.json` holds the addresses and headers.
 
-> **Story media persistence:** `STORAGE_LOCAL_DIR` uses the local filesystem, which is wiped on every redeploy on ephemeral hosts. For durable story media, attach a persistent disk or move storage to a cloud provider (the `storage.service.ts` interface is designed to swap). Certificate images are already durable on Cloudinary.
+One address for both also works: build the frontend, then start the backend. It serves `frontend/dist` with the same rules.
 
-### Frontend → Vercel
+### Database
 
-- **Root directory:** `frontend` (critical — otherwise Vercel tries to build the backend as a serverless function and crashes)
-- **Framework preset:** Vite → build `npm run build`, output `dist`
-- Set `VITE_API_BASE_URL` to the deployed backend URL.
-- `vercel.json` rewrites all routes to `index.html`, so QR deep links like `/story/:id` resolve correctly on a fresh load.
+Back up first. A database that was created before there were migrations needs the baseline marked **once**:
 
-After deploying, set the backend's `PUBLIC_APP_BASE_URL` to the **frontend** domain so generated QR codes and share links point at the public story pages.
+```bash
+npx prisma migrate resolve --applied 0_baseline
+```
 
----
+Then, now and for every later release:
 
-## Design system
+```bash
+npx prisma migrate deploy
+```
 
-The UI follows a calm, grayish, editorial aesthetic intended to read as trustworthy: a cool-gray canvas, deep-slate ink and primary actions, and emerald reserved exclusively for the on-chain "verified" signal. Typography is set in Inter. The interface is mobile-first and responsive, with accessible form validation (`role="alert"`, `aria-invalid`) and clear loading, empty, and error states throughout.
+A new, empty database needs only the second command. The migrations only add tables and columns, so the previous version of the server keeps working on the new database.
+
+### Files without a story
+
+Older versions could leave files behind. `npm run media:orphans` lists them. `npm run media:orphans -- --delete` deletes them.

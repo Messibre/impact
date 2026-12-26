@@ -1,4 +1,3 @@
-
 generator client {
   provider        = "prisma-client-js"
   previewFeatures = ["multiSchema"]
@@ -48,17 +47,21 @@ model Certificate {
 }
 
 model StoryMedia {
-  id                String      @id @default(uuid())
-  certificateId     String      @unique
-  certificate       Certificate @relation(fields: [certificateId], references: [id])
-  voiceUrl          String
-  clipUrl           String
-  milestoneText     String
-  generatedClipUrl  String?
-  generatedPageSlug String?
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
-  people            Person[]
+  id                  String      @id @default(uuid())
+  certificateId       String      @unique
+  certificate         Certificate @relation(fields: [certificateId], references: [id])
+  voiceUrl            String
+  clipUrl             String
+  milestoneText       String
+  generatedClipUrl    String?
+  generatedPageSlug   String?
+  // Video state is derived: a clip url means ready, an error means failed,
+  // neither means still to be made. See videoState() in story.service.ts.
+  generationError     String?
+  generationAttempts  Int         @default(0)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  people              Person[]
 
   @@schema("proof_of_impact")
 }
@@ -75,5 +78,57 @@ model Person {
   consentPublic Boolean
   updatedAt     DateTime   @updatedAt
 
+  @@schema("proof_of_impact")
+}
+
+// One admin decision to issue a certificate. The row is written before any
+// transaction leaves the server, so the outcome can always be looked up.
+model CertificateIssue {
+  id                       String      @id // chosen by the admin's browser: a resend reuses it
+  status                   IssueStatus @default(DRAFT)
+  requestHash              String // the same id with other details is refused
+  workshopName             String
+  region                   String
+  sdgIndicator             String
+  milestoneDate            DateTime
+  coverageAmount           Int?
+  certificateImageUrl      String?
+  certificateImagePublicId String?
+  imageHash                String?
+  signerAddress            String?
+  nonce                    Int?
+  // The signed transaction. Sending the same bytes twice can only ever
+  // create one certificate, so this is what we send again, never a new one.
+  rawTransaction           String?
+  txHash                   String?     @unique
+  certificateId            String?     @unique
+  error                    String?
+  createdAt                DateTime    @default(now())
+  updatedAt                DateTime    @updatedAt
+
+  @@index([status])
+  @@schema("proof_of_impact")
+}
+
+enum IssueStatus {
+  DRAFT // saved, nothing sent
+  SENT // signed and stored, may or may not be on the network yet
+  ISSUED // confirmed, founder and certificate rows written
+  FAILED // certain that no certificate exists
+
+  @@schema("proof_of_impact")
+}
+
+// Files that must disappear from disk. A row is written before the file is
+// created or in the same transaction that drops the story, and is removed only
+// when the file is gone (or has become part of a saved story).
+model MediaDeletion {
+  key         String   @id
+  deleteAfter DateTime @default(now())
+  attempts    Int      @default(0)
+  lastError   String?
+  createdAt   DateTime @default(now())
+
+  @@index([deleteAfter])
   @@schema("proof_of_impact")
 }

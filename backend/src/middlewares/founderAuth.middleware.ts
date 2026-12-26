@@ -1,24 +1,20 @@
-import { Request, Response, NextFunction } from "express";
+import { isCurrentLogin } from "../services/auth.service";
 import { ApiError } from "../utils/ApiError";
-import { verifyFounderToken } from "../utils/jwt";
+import { asyncHandler } from "../utils/asyncHandler";
+import { bearerToken } from "../utils/bearerToken";
+import { FounderTokenPayload, verifyFounderToken } from "../utils/jwt";
 
-// Verifies the founder token is scoped to :certificateId in route params —
-// a founder token for cert_042 cannot touch cert_099.
-export function founderAuthMiddleware(req: Request, _res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith("Bearer ")) {
-    return next(new ApiError(401, "Not authorized for this certificate"));
-  }
-
-  const token = authHeader.slice("Bearer ".length);
-
+// A login is valid for exactly one certificate, and only while the password it
+// was made with is still the current one.
+export const founderAuthMiddleware = asyncHandler(async (req, _res, next) => {
+  const refused = new ApiError(401, "Please log in again");
+  let login: FounderTokenPayload;
   try {
-    const payload = verifyFounderToken(token);
-    if (payload.certificateId !== req.params.certificateId) {
-      return next(new ApiError(401, "Not authorized for this certificate"));
-    }
-    next();
+    login = verifyFounderToken(bearerToken(req) ?? "");
   } catch {
-    next(new ApiError(401, "Not authorized for this certificate"));
+    throw refused;
   }
-}
+  const { certificateId } = req.params;
+  if (login.certificateId !== certificateId || !(await isCurrentLogin(certificateId, login.pw))) throw refused;
+  next();
+});

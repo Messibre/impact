@@ -1,31 +1,27 @@
 import { ButtonHTMLAttributes } from "react";
 
-type Variant = "default" | "outline" | "destructive" | "ghost";
-type Size = "sm" | "md" | "lg";
+type Variant = "primary" | "outline" | "danger" | "quiet" | "stage";
 
-const variantClasses: Record<Variant, string> = {
-  default: "bg-primary text-primary-foreground hover:bg-primary-hover shadow-soft",
-  outline: "border border-border bg-surface text-foreground hover:bg-surface-muted",
-  destructive: "bg-destructive text-destructive-foreground hover:opacity-90 shadow-soft",
-  ghost: "text-foreground hover:bg-surface-muted",
+const LOOK: Record<Variant, string> = {
+  primary: "bg-ink text-white hover:bg-ink-deep",
+  outline: "border border-line bg-sheet text-ink hover:border-ink",
+  danger: "bg-stop text-white hover:brightness-90",
+  quiet: "text-ink underline decoration-1 underline-offset-4 hover:decoration-2",
+  /** For the dark stage. */
+  stage: "bg-white text-ink hover:bg-desk",
 };
 
-const sizeClasses: Record<Size, string> = {
-  sm: "h-9 px-3 text-sm",
-  md: "h-11 px-5 text-sm",
-  lg: "h-12 px-6 text-base",
-};
+/** The same look for links that lead to the next step. */
+export const buttonClass = (variant: Variant = "primary", size: "md" | "lg" = "md") =>
+  `inline-flex items-center justify-center gap-2 rounded font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
+    size === "lg" ? "min-h-14 px-7 py-3 text-lg" : "min-h-11 px-5 py-2"
+  } ${LOOK[variant]}`;
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
-  size?: Size;
+  size?: "md" | "lg";
 }
 
-export function Button({ variant = "default", size = "md", className = "", ...props }: ButtonProps) {
-  return (
-    <button
-      className={`inline-flex items-center justify-center gap-2 rounded-lg font-semibold transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-2 focus-visible:ring-offset-background active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
-      {...props}
-    />
-  );
+export function Button({ variant, size, className = "", type = "button", ...props }: ButtonProps) {
+  return <button type={type} className={`${buttonClass(variant, size)} ${className}`} {...props} />;
 }
